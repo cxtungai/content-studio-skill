@@ -1,20 +1,18 @@
 ---
 name: content-studio
-description: Đọc tri thức đã duyệt từ kho SecondBrain (hoặc file Markdown tri thức) để tự động viết kịch bản chuỗi video ngắn ~1 phút (phong cách Dark Documentary x Whiteboard), lồng tiếng Việt khóa 1 giọng duy nhất, dựng MP4 dọc 1080x1920, viết bài social và đăng 4 kênh (TikTok, YouTube Shorts, IG/FB Reels) khi người dùng duyệt. Chạy 100% bằng gói subscription AI (0đ API LLM).
-argument-hint: <slug hoặc chủ đề trong SecondBrain, vd: "price-action" hoặc "7 nguyên lý học tập">
+description: Đọc tri thức đã duyệt từ kho SecondBrain (ưu tiên INDEX.md, bóc thẳng các khối K01..Kn và kiểm tra hạn dùng valid_until) để viết kịch bản chuỗi video ngắn ~1 phút (Dark Documentary x Whiteboard), lồng tiếng Việt khóa 1 giọng, dựng MP4 1080x1920 và đăng đa kênh khi người dùng duyệt.
+argument-hint: <slug hoặc chủ đề trong SecondBrain, vd: "price-action" hoặc "xu-huong-gia">
+compatibility: Python 3.10+, ffmpeg, edge-tts; optional Chrome/Chromium for SVG mode and UPLOAD_POST_API_KEY for publishing.
+metadata:
+  standard: agentskills.io
+  version: "2.0"
 ---
 
-# Content Studio Skill (Đọc từ SecondBrain → Video & Social)
+# Content Studio Skill (SecondBrain → Video & Social)
 
-Đầu vào: **$ARGUMENTS**
+> Quy tắc chi tiết về cấu trúc `/tmp/cs_script.json`, phong cách `dark_whiteboard` và chế độ ảnh nằm tại `references/video-style-and-schema.md`.
 
-Skill này tách riêng hoàn toàn khỏi `SecondBrain`:
-- **`SecondBrain`** giữ vai trò duy nhất là kho tri thức `.md` siêu nhẹ + Website + SEO/GEO.
-- **`content-studio`** đọc tri thức từ `SecondBrain` để sản xuất **Video ngắn / Series** và **Bài đăng Social** — toàn bộ file MP4/ảnh/âm thanh nằm ở thư mục output ngoài git (`./output/`).
-
-## 1. Đọc tri thức từ `SecondBrain`
-
-Chạy script đọc ghi chú `verified` (hoặc thêm `--include-draft` nếu người dùng muốn dựng thử từ bản nháp):
+## 1. Đọc tri thức từ `SecondBrain` (ưu tiên `INDEX.md`, bóc `K01..Kn`)
 
 ```bash
 python3 skills/content-studio/scripts/read_secondbrain.py \
@@ -23,52 +21,14 @@ python3 skills/content-studio/scripts/read_secondbrain.py \
   --out /tmp/cs_knowledge.json
 ```
 
-*(Nếu người dùng đưa trực tiếp 1 file `.md` ngoài SecondBrain, dùng `--file /path/to/file.md`.)*
+- Script tự đọc `knowledge/INDEX.md` để định vị nhanh, trích sẵn `core_summary` + danh sách `atomic_blocks` (`K01..Kn`), và gắn cờ `is_expired: true` nếu bài `trending` đã quá hạn `valid_until`.
+- Mặc định chỉ lấy bài `verified`; thêm `--include-draft` nếu người dùng muốn dựng thử từ bản nháp trong `_inbox/` (hoặc `--file /path/to/file.md`).
 
-## 2. Viết kịch bản chuỗi Video & bài Social (chạy ngay trong gói sub — 0đ API)
+## 2. Viết kịch bản Video & Social (0đ API LLM)
 
-Đọc `/tmp/cs_knowledge.json` và dùng chính AI trong phiên hiện tại (Claude Code / Codex / Gemini CLI) để tạo file `/tmp/cs_script.json` theo cấu trúc:
+Dùng AI trong phiên hiện tại chuyển `core_summary` + `atomic_blocks` (`K01..Kn`) thành `/tmp/cs_script.json` theo hướng dẫn ở `references/video-style-and-schema.md`. Nếu `is_expired: true`, báo người dùng trước khi dựng.
 
-```json
-{
-  "topic": "Tên chủ đề",
-  "style": "dark_whiteboard",
-  "voice": "vi-VN-NamMinhNeural",
-  "rate": "+18%",
-  "episodes": [
-    {
-      "episode_num": 1,
-      "total_episodes": 2,
-      "title_vi": "[Phần 1/2] Tiêu đề ngắn gọn, giật hook",
-      "caption_vi": "Caption đăng TikTok / Shorts / Reels kèm nguồn từ SecondBrain",
-      "hashtags": ["taichinh", "kienthuc"],
-      "segments": [
-        {
-          "mode": "dark",
-          "headline": "Con số gây chú ý",
-          "text": "Lời đọc tiếng Việt tự nhiên 2-3 câu (~10-12 giây)...",
-          "visual_prompt": "Dark documentary dramatic moody illustration...",
-          "svg_points": ["Ý ngắn 1", "Ý ngắn 2"]
-        },
-        {
-          "mode": "whiteboard",
-          "headline": "Cơ chế hoạt động",
-          "text": "Lời đọc giải thích cơ chế...",
-          "visual_prompt": "Whiteboard hand-drawn diagram with black ink and gold arrows...",
-          "svg_points": ["Bước 1", "Bước 2", "Bước 3"]
-        }
-      ]
-    }
-  ]
-}
-```
-
-Quy tắc kịch bản:
-- **Nếu lượng tri thức nhiều:** Tự tách thành chuỗi nhiều tập ~55–70 giây/tập (6–8 phân cảnh/tập), không cắt cụt ý.
-- **Phong cách `dark_whiteboard`:** Mở đầu, số liệu sốc, rủi ro dùng `mode: "dark"`; giải thích cơ chế, so sánh, hướng dẫn dùng `mode: "whiteboard"`.
-- **Trung thực với `SecondBrain`:** Chỉ dùng số liệu và dẫn chứng có trong file tri thức; không bịa số; chủ đề tài chính luôn nêu rủi ro, không khuyến nghị đầu tư.
-
-## 3. Dựng video MP4 1080×1920 (khóa 1 giọng Việt duy nhất)
+## 3. Dựng video MP4 1080×1920 (khóa 1 giọng Việt `vi-VN-NamMinhNeural`)
 
 ```bash
 python3 skills/content-studio/scripts/render_video.py \
@@ -77,16 +37,9 @@ python3 skills/content-studio/scripts/render_video.py \
   --out-dir ./output
 ```
 
-Các chế độ tạo ảnh (`--image-mode`):
-- `svg` (**0đ hoàn toàn**): Xuất khung hình Whiteboard & Dark Documentary 1080×1920 bằng HTML/SVG qua Chrome headless (<1 giây/cảnh, tiếng Việt sắc nét 100%).
-- `openai`: Gọi `gpt-image-2` để vẽ tranh nghệ thuật Dark Documentary × Whiteboard (cần `OPENAI_API_KEY`).
-- `custom`: Dùng thư mục ảnh PNG bạn tự tạo từ Chrome gói sub ChatGPT Plus / Gemini Pro (`--assets-dir ./scenes`).
-- `auto`: Ưu tiên `custom` nếu có, kế đến `openai` nếu có `OPENAI_API_KEY`, mặc định rơi về `svg` (0đ).
-
 ## 4. Duyệt & Đăng đa kênh (chỉ đăng khi người dùng xác nhận)
 
-Gửi đường dẫn video `.mp4` + caption cho người dùng xem duyệt. **Tuyệt đối không tự đăng.**
-Chỉ khi người dùng gõ xác nhận đăng mới chạy:
+Gửi video `.mp4` + caption cho người dùng duyệt. **Tuyệt đối không tự đăng.** Chỉ chạy khi người dùng xác nhận:
 
 ```bash
 python3 skills/content-studio/scripts/publish_social.py \
