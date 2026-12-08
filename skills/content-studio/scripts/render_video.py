@@ -89,15 +89,30 @@ def _render_svg_card(seg: dict[str, Any], out_png: Path, ep_title: str, idx: int
     )
 
 
-def _render_openai_image(seg: dict[str, Any], out_png: Path, api_key: str) -> None:
-    mode = (seg.get("mode") or "whiteboard").lower()
-    prefix = (
-        "Vertical 9:16 dark documentary cinematic editorial illustration, dramatic lighting, moody obsidian and amber palette, zero text: "
-        if mode == "dark"
-        else "Vertical 9:16 crisp hand-drawn whiteboard explainer illustration on clean off-white paper, bold black ink marker and gold/red accents, zero text: "
-    )
+def _render_openai_image(
+    seg: dict[str, Any],
+    out_png: Path,
+    api_key: str,
+    style: str = "dark_whiteboard",
+    aspect: str = "9:16",
+) -> None:
+    if style == "whiteboard_hand":
+        prefix = (
+            "Pure solid white #FFFFFF background, clean black-ink hand-drawn whiteboard explainer doodle illustration "
+            "(VideoScribe style) with bold crisp black marker outlines, minimal selective green and red accent strokes, "
+            "clear visual metaphors and simple stick/editorial characters, centered with generous white margin, "
+            "strictly zero text, zero letters, zero words, zero numbers: "
+        )
+    else:
+        mode = (seg.get("mode") or "whiteboard").lower()
+        prefix = (
+            "Vertical 9:16 dark documentary cinematic editorial illustration, dramatic lighting, moody obsidian and amber palette, zero text: "
+            if mode == "dark"
+            else "Vertical 9:16 crisp hand-drawn whiteboard explainer illustration on clean off-white paper, bold black ink marker and gold/red accents, zero text: "
+        )
+    size = "1536x1024" if aspect == "16:9" else "1024x1536"
     prompt = prefix + str(seg.get("visual_prompt") or seg.get("headline") or "")
-    body = json.dumps({"model": "gpt-image-2", "prompt": prompt, "size": "1024x1536", "quality": "medium"}).encode()
+    body = json.dumps({"model": "gpt-image-2", "prompt": prompt, "size": size, "quality": "medium"}).encode()
     req = urllib.request.Request(
         "https://api.openai.com/v1/images/generations",
         data=body,
@@ -132,10 +147,20 @@ def _write_srt(timings: list[tuple[float, float, str]], srt_path: Path) -> None:
     srt_path.write_text("\n".join(lines), encoding="utf-8")
 
 
-async def render_episode(ep: dict[str, Any], voice: str, rate: str, image_mode: str, assets_dir: Path | None, out_dir: Path) -> Path:
+async def render_episode(
+    ep: dict[str, Any],
+    voice: str,
+    rate: str,
+    image_mode: str,
+    assets_dir: Path | None,
+    out_dir: Path,
+    style: str = "dark_whiteboard",
+    aspect: str = "9:16",
+) -> Path:
     ep_num = int(ep.get("episode_num") or 1)
     ep_dir = out_dir / f"ep{ep_num:02d}"
     ep_dir.mkdir(parents=True, exist_ok=True)
+    width, height = (1920, 1080) if aspect == "16:9" else (1080, 1920)
 
     segments: list[dict[str, Any]] = ep.get("segments") or []
     if not segments:
@@ -170,18 +195,33 @@ async def render_episode(ep: dict[str, Any], voice: str, rate: str, image_mode: 
                 raise FileNotFoundError(f"Thiếu ảnh custom: {custom_candidate}")
             shutil.copyfile(custom_candidate, img_png)
         elif image_mode == "openai" or (image_mode == "auto" and api_key):
-            _render_openai_image(seg, img_png, api_key)
+            _render_openai_image(seg, img_png, api_key, style=style, aspect=aspect)
         else:
             _render_svg_card(seg, img_png, ep.get("title_vi", ""), i)
 
         clip_mp4 = ep_dir / f"clip_{i:02d}.mp4"
-        frames = max(30, int(round(dur * 30)))
-        vf = f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0007,1.08)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=30"
-        subprocess.run(
-            ["ffmpeg", "-y", "-loop", "1", "-i", str(img_png), "-t", f"{dur:.3f}", "-vf", vf, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30", str(clip_mp4)],
-            check=True,
-            capture_output=True,
-        )
+        if style == "whiteboard_hand":
+            from whiteboard_hand import render_whiteboard_hand_clip
+
+            render_whiteboard_hand_clip(
+                sketch_path=img_png,
+                out_mp4=clip_mp4,
+                duration=dur,
+                headline=str(seg.get("headline") or ""),
+                step_badge=f"PHẦN {i + 1}/{len(segments)}",
+                width=width,
+                height=height,
+                fps=24,
+                hand_cache=ep_dir / "_hand_sprite.png",
+            )
+        else:
+            frames = max(30, int(round(dur * 30)))
+            vf = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},zoompan=z='min(zoom+0.0007,1.08)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps=30"
+            subprocess.run(
+                ["ffmpeg", "-y", "-loop", "1", "-i", str(img_png), "-t", f"{dur:.3f}", "-vf", vf, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30", str(clip_mp4)],
+                check=True,
+                capture_output=True,
+            )
         scene_clips.append(clip_mp4)
 
     concat_vid = ep_dir / "video_concat.txt"
@@ -211,19 +251,32 @@ async def _amain(args: argparse.Namespace) -> int:
     data = json.loads(Path(args.script).read_text(encoding="utf-8"))
     voice = args.voice or data.get("voice") or "vi-VN-NamMinhNeural"
     rate = args.rate or data.get("rate") or "+18%"
+    style = args.style or data.get("style") or "dark_whiteboard"
+    aspect = args.aspect or data.get("aspect") or "9:16"
     out_dir = Path(args.out_dir).expanduser().resolve()
     assets_dir = Path(args.assets_dir).expanduser().resolve() if args.assets_dir else None
 
     for ep in data.get("episodes") or []:
-        mp4 = await render_episode(ep, voice=voice, rate=rate, image_mode=args.image_mode, assets_dir=assets_dir, out_dir=out_dir)
+        mp4 = await render_episode(
+            ep,
+            voice=voice,
+            rate=rate,
+            image_mode=args.image_mode,
+            assets_dir=assets_dir,
+            out_dir=out_dir,
+            style=style,
+            aspect=aspect,
+        )
         dur = _probe_duration(mp4)
         print(f"OK ep{ep.get('episode_num', 1):02d} -> {mp4} ({dur:.1f}s)")
     return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Render Dark Documentary x Whiteboard MP4 videos from script JSON.")
+    parser = argparse.ArgumentParser(description="Render Dark Documentary x Whiteboard or Whiteboard Hand-Draw MP4 videos.")
     parser.add_argument("--script", required=True, help="Path to script JSON")
+    parser.add_argument("--style", choices=["dark_whiteboard", "whiteboard_hand"], default="", help="Visual style preset")
+    parser.add_argument("--aspect", choices=["9:16", "16:9"], default="", help="Aspect ratio (9:16 vertical or 16:9 landscape)")
     parser.add_argument("--image-mode", choices=["auto", "svg", "openai", "custom"], default="auto")
     parser.add_argument("--assets-dir", default="", help="Directory containing custom scene_00.png..scene_NN.png")
     parser.add_argument("--voice", default="", help="Edge TTS voice override")
