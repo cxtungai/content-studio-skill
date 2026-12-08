@@ -124,6 +124,69 @@ def _render_openai_image(
     out_png.write_bytes(base64.b64decode(b64))
 
 
+def _render_openai_grid_2x2(
+    batch_segs: list[dict[str, Any]],
+    out_pngs: list[Path],
+    api_key: str,
+    style: str = "whiteboard_hand",
+    aspect: str = "9:16",
+    grid_out: Path | None = None,
+) -> None:
+    """Generate up to 4 scenes in a single 2x2 grid API call (4x cheaper) and slice cleanly into 4 PNGs."""
+    from PIL import Image
+
+    slots = ["TOP-LEFT", "TOP-RIGHT", "BOTTOM-LEFT", "BOTTOM-RIGHT"]
+    panel_descs = []
+    for idx, slot in enumerate(slots):
+        if idx < len(batch_segs):
+            desc = str(batch_segs[idx].get("visual_prompt") or batch_segs[idx].get("headline") or "")
+        else:
+            desc = "Simple minimalist blank white space"
+        panel_descs.append(f"{slot} quadrant: {desc}")
+
+    if style == "whiteboard_hand":
+        header = (
+            "A clean 2x2 storyboard grid of 4 completely separate illustrations arranged in 4 equal quadrants "
+            "with generous pure solid white #FFFFFF gutters separating them, NO grid lines, NO borders, NO panel numbers, "
+            "strictly ZERO text, ZERO letters, ZERO words, ZERO digits. "
+            "Style across all 4 quadrants: crisp black-ink hand-drawn whiteboard explainer doodle (VideoScribe style) "
+            "on pure #FFFFFF white background with minimal selective green and red accent strokes. "
+        )
+    else:
+        header = (
+            "A clean 2x2 storyboard grid of 4 completely separate editorial illustrations arranged in 4 equal quadrants "
+            "with thin clean separation, NO borders, NO panel numbers, strictly ZERO text. "
+        )
+
+    prompt = header + " | ".join(panel_descs)
+    size = "1536x1024" if aspect == "16:9" else "1024x1536"
+    body = json.dumps({"model": "gpt-image-2", "prompt": prompt, "size": size, "quality": "medium"}).encode()
+    req = urllib.request.Request(
+        "https://api.openai.com/v1/images/generations",
+        data=body,
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        data = json.loads(resp.read().decode())
+    raw_bytes = base64.b64decode(data["data"][0]["b64_json"])
+
+    tmp_grid = grid_out or out_pngs[0].with_name(f"_grid_{out_pngs[0].stem}.png")
+    tmp_grid.write_bytes(raw_bytes)
+
+    with Image.open(tmp_grid) as im:
+        w, h = im.size
+        mx, my = w // 2, h // 2
+        pad_x, pad_y = int(w * 0.025), int(h * 0.025)
+        boxes = [
+            (pad_x, pad_y, mx - pad_x, my - pad_y),
+            (mx + pad_x, pad_y, w - pad_x, my - pad_y),
+            (pad_x, my + pad_y, mx - pad_x, h - pad_y),
+            (mx + pad_x, my + pad_y, w - pad_x, h - pad_y),
+        ]
+        for out_p, box in zip(out_pngs, boxes):
+            im.crop(box).save(out_p)
+
+
 def _write_srt(timings: list[tuple[float, float, str]], srt_path: Path) -> None:
     def _fmt(sec: float) -> str:
         ms = int(round(sec * 1000))
@@ -156,6 +219,7 @@ async def render_episode(
     out_dir: Path,
     style: str = "dark_whiteboard",
     aspect: str = "9:16",
+    grid_2x2: bool = False,
 ) -> Path:
     ep_num = int(ep.get("episode_num") or 1)
     ep_dir = out_dir / f"ep{ep_num:02d}"
@@ -185,12 +249,32 @@ async def render_episode(
     subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_audio), "-c", "copy", str(full_audio)], check=True, capture_output=True)
 
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    pregenerated: set[int] = set()
+    if grid_2x2 and (image_mode == "openai" or (image_mode == "auto" and api_key)):
+        if not api_key:
+            raise RuntimeError("Cần OPENAI_API_KEY để dùng chế độ --grid-2x2.")
+        for b_start in range(0, len(segments), 4):
+            batch_idx = list(range(b_start, min(b_start + 4, len(segments))))
+            batch_segs = [segments[k] for k in batch_idx]
+            batch_pngs = [ep_dir / f"scene_{k:02d}.png" for k in batch_idx]
+            _render_openai_grid_2x2(
+                batch_segs,
+                batch_pngs,
+                api_key=api_key,
+                style=style,
+                aspect=aspect,
+                grid_out=ep_dir / f"grid_{b_start // 4:02d}.png",
+            )
+            pregenerated.update(batch_idx)
+
     scene_clips: list[Path] = []
     for i, (seg, dur) in enumerate(zip(segments, durations)):
         img_png = ep_dir / f"scene_{i:02d}.png"
         custom_candidate = (assets_dir / f"scene_{i:02d}.png") if assets_dir else None
 
-        if image_mode == "custom" or (image_mode == "auto" and custom_candidate and custom_candidate.exists()):
+        if i in pregenerated:
+            pass
+        elif image_mode == "custom" or (image_mode == "auto" and custom_candidate and custom_candidate.exists()):
             if not custom_candidate or not custom_candidate.exists():
                 raise FileNotFoundError(f"Thiếu ảnh custom: {custom_candidate}")
             shutil.copyfile(custom_candidate, img_png)
@@ -271,6 +355,7 @@ async def _amain(args: argparse.Namespace) -> int:
             out_dir=out_dir,
             style=style,
             aspect=aspect,
+            grid_2x2=args.grid_2x2,
         )
         dur = _probe_duration(mp4)
         print(f"OK ep{ep.get('episode_num', 1):02d} -> {mp4} ({dur:.1f}s)")
@@ -283,6 +368,7 @@ def main() -> int:
     parser.add_argument("--style", choices=["dark_whiteboard", "whiteboard_hand"], default="", help="Visual style preset")
     parser.add_argument("--aspect", choices=["9:16", "16:9"], default="", help="Aspect ratio (9:16 vertical or 16:9 landscape)")
     parser.add_argument("--image-mode", choices=["auto", "svg", "openai", "custom"], default="auto")
+    parser.add_argument("--grid-2x2", action="store_true", help="Generate 4 scenes per OpenAI API call in a 2x2 grid and auto-slice (4x cheaper)")
     parser.add_argument("--assets-dir", default="", help="Directory containing custom scene_00.png..scene_NN.png")
     parser.add_argument("--voice", default="", help="Edge TTS voice override")
     parser.add_argument("--rate", default="", help="Edge TTS rate override (e.g. +18%)")

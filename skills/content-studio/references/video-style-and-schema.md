@@ -51,6 +51,7 @@ Tài liệu tham chiếu tầng 3 của `content-studio-skill`.
 
 - `--style dark_whiteboard`: Xen kẽ nền tối điện ảnh và bảng trắng.
 - `--style whiteboard_hand` *(VideoScribe style)*: Nền trắng tinh, bàn tay cầm bút vẽ dần từng nét khớp 1-1 từng nhịp lời đọc + hộp ghi chú tiếng Việt tự xuống dòng (hỗ trợ cả `--aspect 9:16` và `--aspect 16:9`).
+- `--grid-2x2` *(Khuyên dùng với `--image-mode openai`)*: Gọi 1 lần API sinh lưới 2×2 gồm 4 cảnh liên tiếp rồi Python tự cắt thành 4 file `scene_XX.png` (**giảm 4× chi phí ảnh**, tối ưu cho cả video ngắn 60s lẫn video YouTube dài 20–30 phút).
 - `--image-mode svg` (**0đ**): HTML/SVG → PNG 1080×1920 qua Chrome headless, tiếng Việt sắc nét 100%.
 - `--image-mode openai`: `gpt-image-2` (cần `OPENAI_API_KEY`).
 - `--image-mode custom`: Thư mục ảnh PNG tự tạo từ gói sub ChatGPT Plus / Gemini Pro (`--assets-dir ./scenes`).

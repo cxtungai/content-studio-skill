@@ -28,14 +28,20 @@ python3 skills/content-studio/scripts/read_secondbrain.py \
 
 Dùng AI trong phiên hiện tại chuyển `core_summary` + `atomic_blocks` (`K01..Kn`) thành `/tmp/cs_script.json` theo hướng dẫn ở `references/video-style-and-schema.md`. Nếu `is_expired: true`, báo người dùng trước khi dựng.
 
-## 3. Dựng video MP4 1080×1920 (khóa 1 giọng Việt `vi-VN-NamMinhNeural`)
+## 3. Dựng video MP4 (khóa 1 giọng Việt `vi-VN-NamMinhNeural`)
 
 ```bash
 python3 skills/content-studio/scripts/render_video.py \
   --script /tmp/cs_script.json \
-  --image-mode auto \
+  --style whiteboard_hand \
+  --aspect 9:16 \
+  --image-mode openai \
+  --grid-2x2 \
   --out-dir ./output
 ```
+
+- `--grid-2x2`: Tự động gom 4 cảnh vào 1 lệnh gọi API lưới 2×2 rồi cắt thành 4 ảnh rời (**giảm 4× chi phí ảnh**, dùng tốt cho cả video ngắn 9:16 lẫn video YouTube dài 20–30 phút `--aspect 16:9`).
+- Có thể đổi `--image-mode svg` (0đ) hoặc `--image-mode custom --assets-dir ./scenes`.
 
 ## 4. Duyệt & Đăng đa kênh (chỉ đăng khi người dùng xác nhận)
 
