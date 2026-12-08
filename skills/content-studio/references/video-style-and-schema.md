@@ -45,10 +45,13 @@ Tài liệu tham chiếu tầng 3 của `content-studio-skill`.
 - **Chuỗi nhiều tập:** Nếu có từ 6 khối `K0x` trở lên, tách thành chuỗi ~55–70 giây/tập (5–7 cảnh/tập), không cắt cụt ý.
 - **Kiểm tra độ tươi (`valid_until`):** Nếu bài `trending` bị đánh dấu `is_expired: true` trong JSON đọc từ `read_secondbrain.py`, **bắt buộc cảnh báo người dùng** trước khi dựng video.
 - **Trung thực nguồn:** Chỉ dùng số liệu có trong ghi chú `SecondBrain`; chủ đề tài chính luôn giữ lưu ý rủi ro, không khuyến nghị đầu tư.
+- **Phễu Video → Web (điều hướng về `SecondBrain`):** Video ngắn đóng vai trò tóm tắt khung cốt lõi & mở góc nhìn (1 nhịp đọc = 1 sơ đồ kỹ thuật khớp 1-1); chi tiết sâu (vd. cách đọc cột khối lượng phân biệt vùng tích lũy vs phân phối, ví dụ số liệu đầy đủ) giữ ở bài viết trên web `SecondBrain` và gắn CTA rõ cuối video/caption để kéo người xem sang web.
 
-## 3. Chế độ ảnh (`--image-mode`)
+## 3. Phong cách hình ảnh (`--style`) & Chế độ ảnh (`--image-mode`)
 
-- `svg` (**0đ**): HTML/SVG → PNG 1080×1920 qua Chrome headless, tiếng Việt sắc nét 100%.
-- `openai`: `gpt-image-2` (cần `OPENAI_API_KEY`).
-- `custom`: Thư mục ảnh PNG tự tạo từ gói sub ChatGPT Plus / Gemini Pro (`--assets-dir ./scenes`).
-- `auto`: `custom` → `openai` (nếu có key) → `svg` (0đ).
+- `--style dark_whiteboard`: Xen kẽ nền tối điện ảnh và bảng trắng.
+- `--style whiteboard_hand` *(VideoScribe style)*: Nền trắng tinh, bàn tay cầm bút vẽ dần từng nét khớp 1-1 từng nhịp lời đọc + hộp ghi chú tiếng Việt tự xuống dòng (hỗ trợ cả `--aspect 9:16` và `--aspect 16:9`).
+- `--image-mode svg` (**0đ**): HTML/SVG → PNG 1080×1920 qua Chrome headless, tiếng Việt sắc nét 100%.
+- `--image-mode openai`: `gpt-image-2` (cần `OPENAI_API_KEY`).
+- `--image-mode custom`: Thư mục ảnh PNG tự tạo từ gói sub ChatGPT Plus / Gemini Pro (`--assets-dir ./scenes`).
+- `--image-mode auto`: `custom` → `openai` (nếu có key) → `svg` (0đ).

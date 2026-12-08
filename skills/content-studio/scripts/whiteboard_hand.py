@@ -203,8 +203,43 @@ def _compose_whiteboard_canvas(
 
     # Crisp Vietnamese key callout box directly under the sketch (above subtitle safe zone)
     if key_points and portrait:
+        max_text_w = (width - 2 * side_margin) - 48
+        wrapped_lines: list[str] = []
+        for pt in key_points[:2]:
+            words = f"• {pt}".split()
+            cur = ""
+            for w in words:
+                test = (cur + " " + w).strip()
+                if draw.textlength(test, font=note_font) <= max_text_w:
+                    cur = test
+                else:
+                    if cur:
+                        wrapped_lines.append(cur)
+                    cur = "  " + w
+            if cur:
+                wrapped_lines.append(cur)
+
+        # Auto-shrink font slightly if wrapping exceeds 3 lines so it always fits cleanly inside box
+        if len(wrapped_lines) > 3:
+            note_font = _find_vietnamese_font(25)
+            wrapped_lines = []
+            for pt in key_points[:2]:
+                words = f"• {pt}".split()
+                cur = ""
+                for w in words:
+                    test = (cur + " " + w).strip()
+                    if draw.textlength(test, font=note_font) <= max_text_w:
+                        cur = test
+                    else:
+                        if cur:
+                            wrapped_lines.append(cur)
+                        cur = "  " + w
+                if cur:
+                    wrapped_lines.append(cur)
+
+        line_h = 38 if len(wrapped_lines) >= 3 else 46
+        box_h = max(130, len(wrapped_lines[:4]) * line_h + 36)
         box_y = int(height * 0.745)
-        box_h = int(height * 0.095)
         draw.rounded_rectangle(
             [side_margin, box_y, width - side_margin, box_y + box_h],
             radius=18,
@@ -212,10 +247,10 @@ def _compose_whiteboard_canvas(
             outline=(15, 23, 42),
             width=4,
         )
-        py = box_y + 20
-        for pt in key_points[:2]:
-            draw.text((side_margin + 24, py), f"• {pt}", font=note_font, fill=(15, 23, 42))
-            py += 48
+        py = box_y + 18
+        for line in wrapped_lines[:4]:
+            draw.text((side_margin + 24, py), line, font=note_font, fill=(15, 23, 42))
+            py += line_h
 
     return cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
 
