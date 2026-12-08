@@ -34,13 +34,13 @@ Dùng AI trong phiên hiện tại chuyển `core_summary` + `atomic_blocks` (`K
 python3 skills/content-studio/scripts/render_video.py \
   --script /tmp/cs_script.json \
   --style whiteboard_hand \
-  --aspect 9:16 \
-  --image-mode openai \
-  --grid-2x2 \
+  --aspect 16:9 \
+  --batch \
   --out-dir ./output
 ```
 
-- `--grid-2x2`: Tự động gom 4 cảnh vào 1 lệnh gọi API lưới 2×2 rồi cắt thành 4 ảnh rời (**giảm 4× chi phí ảnh**, dùng tốt cho cả video ngắn 9:16 lẫn video YouTube dài 20–30 phút `--aspect 16:9`).
+- `--batch` *(Khuyên dùng cho video dài / Full HD 16:9)*: Gửi toàn bộ prompt qua **OpenAI Batch API** — **giảm 50% chi phí**, giữ nguyên ảnh lẻ full nét `1536×1024` (hoặc `1024×1536`), chuyển cảnh mượt bằng hiệu ứng tan nền trắng.
+- `--grid-2x2`: Dùng khi cần lấy nhanh trong vài chục giây (gom 4 cảnh/lần gọi, giảm 4× chi phí; độ phân giải mỗi ô thấp hơn `--batch`).
 - Có thể đổi `--image-mode svg` (0đ) hoặc `--image-mode custom --assets-dir ./scenes`.
 
 ## 4. Duyệt & Đăng đa kênh (chỉ đăng khi người dùng xác nhận)

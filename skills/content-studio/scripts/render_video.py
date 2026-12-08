@@ -277,7 +277,8 @@ async def render_episode(
         elif image_mode == "custom" or (image_mode == "auto" and custom_candidate and custom_candidate.exists()):
             if not custom_candidate or not custom_candidate.exists():
                 raise FileNotFoundError(f"Thiếu ảnh custom: {custom_candidate}")
-            shutil.copyfile(custom_candidate, img_png)
+            if custom_candidate.resolve() != img_png.resolve():
+                shutil.copyfile(custom_candidate, img_png)
         elif image_mode == "openai" or (image_mode == "auto" and api_key):
             _render_openai_image(seg, img_png, api_key, style=style, aspect=aspect)
         else:
@@ -327,7 +328,7 @@ async def render_episode(
         [
             "ffmpeg", "-y", "-i", str(raw_vid), "-i", str(full_audio),
             "-vf", f"subtitles='{escaped_srt}':force_style='{sub_style}'",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-c:a", "aac", "-b:a", "192k", "-shortest",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-shortest",
             str(final_mp4),
         ],
         check=True,
@@ -344,18 +345,30 @@ async def _amain(args: argparse.Namespace) -> int:
     aspect = args.aspect or data.get("aspect") or "9:16"
     out_dir = Path(args.out_dir).expanduser().resolve()
     assets_dir = Path(args.assets_dir).expanduser().resolve() if args.assets_dir else None
+    image_mode = args.image_mode
+
+    if args.batch:
+        api_key = os.getenv("OPENAI_API_KEY", "").strip()
+        if not api_key:
+            raise RuntimeError("Cần OPENAI_API_KEY để dùng chế độ --batch.")
+        from batch_images import run_batch_and_wait
+
+        run_batch_and_wait(data, out_dir=out_dir, api_key=api_key, style=style, aspect=aspect)
+        image_mode = "custom"
 
     for ep in data.get("episodes") or []:
+        ep_num = int(ep.get("episode_num") or 1)
+        ep_assets = (out_dir / f"ep{ep_num:02d}") if args.batch else assets_dir
         mp4 = await render_episode(
             ep,
             voice=voice,
             rate=rate,
-            image_mode=args.image_mode,
-            assets_dir=assets_dir,
+            image_mode=image_mode,
+            assets_dir=ep_assets,
             out_dir=out_dir,
             style=style,
             aspect=aspect,
-            grid_2x2=args.grid_2x2,
+            grid_2x2=args.grid_2x2 and not args.batch,
         )
         dur = _probe_duration(mp4)
         print(f"OK ep{ep.get('episode_num', 1):02d} -> {mp4} ({dur:.1f}s)")
@@ -368,6 +381,7 @@ def main() -> int:
     parser.add_argument("--style", choices=["dark_whiteboard", "whiteboard_hand"], default="", help="Visual style preset")
     parser.add_argument("--aspect", choices=["9:16", "16:9"], default="", help="Aspect ratio (9:16 vertical or 16:9 landscape)")
     parser.add_argument("--image-mode", choices=["auto", "svg", "openai", "custom"], default="auto")
+    parser.add_argument("--batch", action="store_true", help="Use OpenAI Batch API (50% cheaper, full 1536x1024/1024x1536 resolution per scene)")
     parser.add_argument("--grid-2x2", action="store_true", help="Generate 4 scenes per OpenAI API call in a 2x2 grid and auto-slice (4x cheaper)")
     parser.add_argument("--assets-dir", default="", help="Directory containing custom scene_00.png..scene_NN.png")
     parser.add_argument("--voice", default="", help="Edge TTS voice override")

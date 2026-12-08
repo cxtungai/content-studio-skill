@@ -50,8 +50,10 @@ Tài liệu tham chiếu tầng 3 của `content-studio-skill`.
 ## 3. Phong cách hình ảnh (`--style`) & Chế độ ảnh (`--image-mode`)
 
 - `--style dark_whiteboard`: Xen kẽ nền tối điện ảnh và bảng trắng.
-- `--style whiteboard_hand` *(VideoScribe style)*: Nền trắng tinh, bàn tay cầm bút vẽ dần từng nét khớp 1-1 từng nhịp lời đọc + hộp ghi chú tiếng Việt tự xuống dòng (hỗ trợ cả `--aspect 9:16` và `--aspect 16:9`).
-- `--grid-2x2` *(Khuyên dùng với `--image-mode openai`)*: Gọi 1 lần API sinh lưới 2×2 gồm 4 cảnh liên tiếp rồi Python tự cắt thành 4 file `scene_XX.png` (**giảm 4× chi phí ảnh**, tối ưu cho cả video ngắn 60s lẫn video YouTube dài 20–30 phút).
+- `--style whiteboard_hand` *(VideoScribe style)*: Nền trắng tinh, bàn tay cầm bút vẽ dần từng nét khớp 1-1 từng nhịp lời đọc, chuyển cảnh mượt tan nền trắng, hỗ trợ cả `--aspect 9:16` và `--aspect 16:9`.
+- **Mật độ ảnh chuẩn (bắt buộc cho video dài & ngắn):** Mỗi phân cảnh chỉ dài **8–12 giây (~22–32 từ, đúng 1 ý duy nhất = 1 bức vẽ minh họa khớp 100%)** — không gộp 2–3 ý vào 1 tranh để tránh cảnh bị đứng hình lệch lời đọc.
+- `--batch` *(Khuyên dùng cho video ngang 16:9 Full HD & video dài 20–30 phút)*: Gửi lô prompt qua **OpenAI Batch API** (`scripts/batch_images.py`), **giảm 50% chi phí** mà giữ nguyên độ phân giải full `1536×1024` / `1024×1536`.
+- `--grid-2x2`: Gọi 1 lần API sinh lưới 2×2 rồi cắt 4 ảnh (nhanh, giảm 4× chi phí; hợp với video dọc/nháp nhanh).
 - `--image-mode svg` (**0đ**): HTML/SVG → PNG 1080×1920 qua Chrome headless, tiếng Việt sắc nét 100%.
 - `--image-mode openai`: `gpt-image-2` (cần `OPENAI_API_KEY`).
 - `--image-mode custom`: Thư mục ảnh PNG tự tạo từ gói sub ChatGPT Plus / Gemini Pro (`--assets-dir ./scenes`).

@@ -159,7 +159,16 @@ def _compose_whiteboard_canvas(
     sh, sw = raw.shape[:2]
     scale = min(avail_w / sw, avail_h / sh)
     nw, nh = int(sw * scale), int(sh * scale)
-    resized = cv2.resize(raw, (nw, nh), interpolation=cv2.INTER_AREA)
+    interp = cv2.INTER_LANCZOS4 if scale > 1.0 else cv2.INTER_AREA
+    resized = cv2.resize(raw, (nw, nh), interpolation=interp)
+
+    # Crisp unsharp mask on ink strokes so line-art stays razor sharp even when scaled up
+    if scale > 1.0:
+        blur = cv2.GaussianBlur(resized, (0, 0), sigmaX=1.1)
+        resized = cv2.addWeighted(resized, 1.45, blur, -0.45, 0)
+        hsv2 = cv2.cvtColor(resized, cv2.COLOR_BGR2HSV)
+        gray2 = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
+        resized[(gray2 > 235) & (hsv2[:, :, 1] < 24)] = (255, 255, 255)
 
     x0 = (width - nw) // 2
     y0 = top_margin + (avail_h - nh) // 2
@@ -173,14 +182,14 @@ def _compose_whiteboard_canvas(
     note_font = _find_vietnamese_font(30 if portrait else 24)
 
     if step_badge:
-        bx, by = side_margin, int(height * 0.048)
+        bx, by = side_margin, int(height * (0.048 if portrait else 0.036))
         bbox = draw.textbbox((0, 0), step_badge, font=badge_font)
         bw, bh = bbox[2] - bbox[0], bbox[3] - bbox[1]
         draw.rounded_rectangle([bx, by, bx + bw + 36, by + bh + 18], radius=999, fill=(17, 24, 39))
         draw.text((bx + 18, by + 7), step_badge, font=badge_font, fill=(255, 255, 255))
 
     if headline:
-        hx, hy = side_margin, int(height * (0.092 if portrait else 0.082))
+        hx, hy = side_margin, int(height * (0.092 if portrait else 0.092))
         words = headline.split()
         lines: list[str] = []
         cur = ""
@@ -389,7 +398,7 @@ def render_whiteboard_hand_clip(
         "-preset",
         "veryfast",
         "-crf",
-        "20",
+        "18",
         "-pix_fmt",
         "yuv420p",
         str(out_mp4),
@@ -398,6 +407,9 @@ def render_whiteboard_hand_clip(
     assert proc.stdin is not None
 
     revealed = np.full((height, width, 3), 255, dtype=np.uint8)
+    white_bg = np.full((height, width, 3), 255, dtype=np.uint8)
+    fade_in_frames = max(1, int(round(fps * 0.16)))
+    fade_out_frames = max(1, int(round(fps * 0.24)))
     n_steps = len(steps)
     drawn_idx = 0
     smooth_x = float(steps[0][0]) if steps else width * 0.5
@@ -434,6 +446,15 @@ def render_whiteboard_hand_clip(
                 exit_x = int(smooth_x + (width - smooth_x + 120) * ease)
                 exit_y = int(smooth_y + (height - smooth_y + 120) * ease)
                 _overlay_hand(frame, hand_bgr, hand_alpha, exit_x, exit_y, sprite_tip)
+
+        # Smooth whiteboard dissolve in from white & out to white between scenes (zero audio drift)
+        if f < fade_in_frames:
+            alpha = (f + 1) / fade_in_frames
+            frame = cv2.addWeighted(frame, alpha, white_bg, 1.0 - alpha, 0)
+        elif f >= total_frames - fade_out_frames:
+            rem = total_frames - f
+            alpha = max(0.0, rem / fade_out_frames)
+            frame = cv2.addWeighted(frame, alpha, white_bg, 1.0 - alpha, 0)
 
         proc.stdin.write(frame.tobytes())
 
