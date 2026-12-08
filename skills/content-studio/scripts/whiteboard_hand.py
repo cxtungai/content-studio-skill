@@ -58,10 +58,24 @@ html, body { width: 520px; height: 520px; background: #00ff00; overflow: hidden;
 
 
 def ensure_hand_sprite(cache_path: Path) -> tuple[np.ndarray, np.ndarray, tuple[int, int]]:
-    """Render and cache a crisp RGBA cartoon hand-holding-marker sprite.
+    """Load the studio-quality RGBA hand-holding-marker sprite (or fall back to SVG render).
 
     Returns (hand_bgr, hand_alpha_float_0_1, (tip_x, tip_y)).
     """
+    bundled_png = Path(__file__).resolve().parent.parent / "assets" / "hand_marker.png"
+    bundled_meta = Path(__file__).resolve().parent.parent / "assets" / "hand_marker.json"
+    if bundled_png.exists():
+        import json
+
+        rgba = cv2.imread(str(bundled_png), cv2.IMREAD_UNCHANGED)
+        hand_bgr = rgba[:, :, :3].copy()
+        hand_alpha = (rgba[:, :, 3].astype(np.float32) / 255.0)[:, :, None]
+        tip = (0, 0)
+        if bundled_meta.exists():
+            m = json.loads(bundled_meta.read_text(encoding="utf-8"))
+            tip = (int(m.get("tip_x", 0)), int(m.get("tip_y", 0)))
+        return hand_bgr, hand_alpha, tip
+
     if not cache_path.exists():
         chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
         if not chrome:
@@ -85,12 +99,9 @@ def ensure_hand_sprite(cache_path: Path) -> tuple[np.ndarray, np.ndarray, tuple[
         )
         img = cv2.imread(str(tmp_raw), cv2.IMREAD_COLOR)
         b, g, r = cv2.split(img)
-        # Chroma-key pure green (#00ff00) background with clean alpha edge
         is_bg = (g > 200) & (r < 90) & (b < 90)
         alpha = np.where(is_bg, 0, 255).astype(np.uint8)
-        # Slight blur on alpha edge to remove green fringe
         alpha = cv2.GaussianBlur(alpha, (3, 3), 0)
-        # Despill any faint green halo on semi-transparent edges
         g_clean = np.where((alpha < 240) & (g > r) & (g > b), np.minimum(g, np.maximum(r, b)), g)
         rgba = cv2.merge([b, g_clean, r, alpha])
         cv2.imwrite(str(cache_path), rgba)
@@ -121,9 +132,11 @@ def _compose_whiteboard_canvas(
     step_badge: str,
     width: int,
     height: int,
+    key_points: list[str] | None = None,
 ) -> np.ndarray:
-    """Place the cleaned white-background sketch + crisp Vietnamese header onto a pure white canvas."""
+    """Place the cleaned white-background sketch + crisp Vietnamese header & key callouts onto a pure white canvas."""
     canvas = np.full((height, width, 3), 255, dtype=np.uint8)
+    portrait = height > width
 
     raw = cv2.imread(str(sketch_path), cv2.IMREAD_COLOR)
     if raw is None:
@@ -132,13 +145,14 @@ def _compose_whiteboard_canvas(
     # Clean off-white paper noise to pure #FFFFFF while keeping black ink & green/red accents crisp
     hsv = cv2.cvtColor(raw, cv2.COLOR_BGR2HSV)
     gray = cv2.cvtColor(raw, cv2.COLOR_BGR2GRAY)
-    near_white = (gray > 232) & (hsv[:, :, 1] < 28)
+    near_white = (gray > 230) & (hsv[:, :, 1] < 28)
     raw[near_white] = (255, 255, 255)
 
-    # Fit sketch cleanly inside safe area (leave room for Vietnamese header at top and subtitles at bottom)
-    top_margin = int(height * (0.16 if height > width else 0.14))
-    bottom_margin = int(height * (0.18 if height > width else 0.14))
-    side_margin = int(width * 0.05)
+    # Fit sketch cleanly inside safe area (room for header at top, optional key note + subtitles at bottom)
+    has_pts = bool(key_points)
+    top_margin = int(height * (0.185 if portrait else 0.145))
+    bottom_margin = int(height * ((0.27 if has_pts else 0.21) if portrait else 0.16))
+    side_margin = int(width * 0.055)
     avail_w = width - 2 * side_margin
     avail_h = height - top_margin - bottom_margin
 
@@ -151,35 +165,28 @@ def _compose_whiteboard_canvas(
     y0 = top_margin + (avail_h - nh) // 2
     canvas[y0 : y0 + nh, x0 : x0 + nw] = resized
 
-    # Draw crisp Vietnamese header (so diacritics are 100% sharp, never garbled)
     pil_img = Image.fromarray(cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB))
     draw = ImageDraw.Draw(pil_img)
 
-    badge_font = _find_vietnamese_font(26 if height > width else 22)
-    title_font = _find_vietnamese_font(52 if height > width else 42)
+    badge_font = _find_vietnamese_font(28 if portrait else 22)
+    title_font = _find_vietnamese_font(50 if portrait else 42)
+    note_font = _find_vietnamese_font(30 if portrait else 24)
 
-    # Badge pill
     if step_badge:
-        bx, by = side_margin + 10, int(height * 0.045)
+        bx, by = side_margin, int(height * 0.048)
         bbox = draw.textbbox((0, 0), step_badge, font=badge_font)
         bw, bh = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        draw.rounded_rectangle(
-            [bx, by, bx + bw + 34, by + bh + 18],
-            radius=999,
-            fill=(17, 24, 39),
-        )
-        draw.text((bx + 17, by + 7), step_badge, font=badge_font, fill=(255, 255, 255))
+        draw.rounded_rectangle([bx, by, bx + bw + 36, by + bh + 18], radius=999, fill=(17, 24, 39))
+        draw.text((bx + 18, by + 7), step_badge, font=badge_font, fill=(255, 255, 255))
 
-    # Headline with clean hand-drawn underline
     if headline:
-        hx, hy = side_margin + 10, int(height * (0.088 if height > width else 0.082))
-        # Wrap headline if wider than available width
+        hx, hy = side_margin, int(height * (0.092 if portrait else 0.082))
         words = headline.split()
         lines: list[str] = []
         cur = ""
         for w in words:
             test = (cur + " " + w).strip()
-            if draw.textlength(test, font=title_font) <= avail_w - 20:
+            if draw.textlength(test, font=title_font) <= avail_w:
                 cur = test
             else:
                 if cur:
@@ -191,9 +198,24 @@ def _compose_whiteboard_canvas(
         cy = hy
         for line in lines[:2]:
             draw.text((hx, cy), line, font=title_font, fill=(15, 23, 42))
-            cy += int((52 if height > width else 42) * 1.18)
-        # Subtle red/black marker underline
-        draw.line([(hx, cy + 4), (min(hx + 320, width - side_margin), cy + 4)], fill=(220, 38, 38), width=5)
+            cy += int((50 if portrait else 42) * 1.18)
+        draw.line([(hx, cy + 5), (min(hx + 280, width - side_margin), cy + 5)], fill=(220, 38, 38), width=6)
+
+    # Crisp Vietnamese key callout box directly under the sketch (above subtitle safe zone)
+    if key_points and portrait:
+        box_y = int(height * 0.745)
+        box_h = int(height * 0.095)
+        draw.rounded_rectangle(
+            [side_margin, box_y, width - side_margin, box_y + box_h],
+            radius=18,
+            fill=(248, 250, 252),
+            outline=(15, 23, 42),
+            width=4,
+        )
+        py = box_y + 20
+        for pt in key_points[:2]:
+            draw.text((side_margin + 24, py), f"• {pt}", font=note_font, fill=(15, 23, 42))
+            py += 48
 
     return cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
 
@@ -287,6 +309,7 @@ def render_whiteboard_hand_clip(
     duration: float,
     headline: str = "",
     step_badge: str = "",
+    key_points: list[str] | None = None,
     width: int = 1080,
     height: int = 1920,
     fps: int = 24,
@@ -297,15 +320,15 @@ def render_whiteboard_hand_clip(
     hand_bgr, hand_alpha, sprite_tip = ensure_hand_sprite(hand_path)
 
     # Scale hand proportionally to canvas width
-    scale = (width * 0.42) / hand_bgr.shape[1]
-    nh_w = max(120, int(hand_bgr.shape[1] * scale))
-    nh_h = max(120, int(hand_bgr.shape[0] * scale))
+    scale = (width * (0.56 if height > width else 0.36)) / hand_bgr.shape[1]
+    nh_w = max(140, int(hand_bgr.shape[1] * scale))
+    nh_h = max(140, int(hand_bgr.shape[0] * scale))
     hand_bgr = cv2.resize(hand_bgr, (nh_w, nh_h), interpolation=cv2.INTER_AREA)
     hand_alpha = cv2.resize(hand_alpha[:, :, 0], (nh_w, nh_h), interpolation=cv2.INTER_AREA)[:, :, None]
     sprite_tip = (int(sprite_tip[0] * scale), int(sprite_tip[1] * scale))
 
-    target = _compose_whiteboard_canvas(sketch_path, headline, step_badge, width, height)
-    steps = _extract_stroke_sequence(target, tile=18)
+    target = _compose_whiteboard_canvas(sketch_path, headline, step_badge, width, height, key_points=key_points)
+    steps = _extract_stroke_sequence(target, tile=14)
 
     total_frames = max(12, int(round(duration * fps)))
     draw_frames = max(6, int(round(total_frames * 0.84)))

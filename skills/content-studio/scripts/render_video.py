@@ -208,7 +208,8 @@ async def render_episode(
                 out_mp4=clip_mp4,
                 duration=dur,
                 headline=str(seg.get("headline") or ""),
-                step_badge=f"PHẦN {i + 1}/{len(segments)}",
+                step_badge=str(seg.get("badge") or f"MỤC {i + 1}/{len(segments)}"),
+                key_points=seg.get("svg_points") or [],
                 width=width,
                 height=height,
                 fps=24,
@@ -232,7 +233,11 @@ async def render_episode(
     srt_path = ep_dir / "subtitles.srt"
     _write_srt(timings, srt_path)
     final_mp4 = ep_dir / "final_remake_vi.mp4"
-    sub_style = "FontName=DejaVu Sans,FontSize=15,Bold=1,PrimaryColour=&H00FFFFFF,BackColour=&H99000000,BorderStyle=4,Outline=0,Shadow=0,MarginV=58,Alignment=2"
+    sub_style = (
+        "FontName=DejaVu Sans,FontSize=11,Bold=1,PrimaryColour=&H00FFFFFF,BackColour=&H99000000,BorderStyle=4,Outline=0,Shadow=0,MarginV=18,Alignment=2"
+        if style == "whiteboard_hand" and height > width
+        else "FontName=DejaVu Sans,FontSize=15,Bold=1,PrimaryColour=&H00FFFFFF,BackColour=&H99000000,BorderStyle=4,Outline=0,Shadow=0,MarginV=58,Alignment=2"
+    )
     escaped_srt = str(srt_path.resolve()).replace("\\", "/").replace(":", "\\:")
     subprocess.run(
         [
