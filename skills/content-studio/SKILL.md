@@ -1,18 +1,18 @@
 ---
 name: content-studio
-description: Đọc tri thức đã duyệt từ kho SecondBrain (ưu tiên INDEX.md, bóc thẳng các khối K01..Kn và kiểm tra hạn dùng valid_until) để viết kịch bản chuỗi video ngắn ~1 phút (Dark Documentary x Whiteboard), lồng tiếng Việt khóa 1 giọng, dựng MP4 1080x1920 và đăng đa kênh khi người dùng duyệt.
+description: Đọc tri thức đã duyệt từ kho SecondBrain (ưu tiên INDEX.md, bóc K01..Kn, kiểm tra valid_until) để sản xuất trọn bộ nội dung đa kênh bằng Grok (mặc định): bài viết social (Facebook, X, Threads, LinkedIn), video Whiteboard Hand-Draw 9:16/16:9 (lồng tiếng Việt Edge TTS), gửi duyệt và auto-post đa nền tảng có khóa --confirm.
 argument-hint: <slug hoặc chủ đề trong SecondBrain, vd: "price-action" hoặc "xu-huong-gia">
-compatibility: Python 3.10+, ffmpeg, edge-tts; optional Chrome/Chromium for SVG mode and UPLOAD_POST_API_KEY for publishing.
+compatibility: Python 3.10+, ffmpeg, edge-tts, opencv-python-headless, pillow, requests; XAI_API_KEY (Grok mặc định) hoặc OPENAI_API_KEY, và UPLOAD_POST_API_KEY khi đăng social.
 metadata:
   standard: agentskills.io
-  version: "2.0"
+  version: "3.0"
 ---
 
-# Content Studio Skill (SecondBrain → Video & Social)
+# Content Studio Skill v3 (SecondBrain → Grok → Bài viết Social & Video → Auto-Post)
 
-> Quy tắc chi tiết về cấu trúc `/tmp/cs_script.json`, phong cách `dark_whiteboard` và chế độ ảnh nằm tại `references/video-style-and-schema.md`.
+> Quy tắc chi tiết về cấu trúc kịch bản, phong cách `whiteboard_hand` (8–12s/cảnh, phễu Video/Social → Web) và chế độ ảnh nằm tại `references/video-style-and-schema.md`.
 
-## 1. Đọc tri thức từ `SecondBrain` (ưu tiên `INDEX.md`, bóc `K01..Kn`)
+## 1. Đọc tri thức đã duyệt từ `SecondBrain`
 
 ```bash
 python3 skills/content-studio/scripts/read_secondbrain.py \
@@ -21,37 +21,65 @@ python3 skills/content-studio/scripts/read_secondbrain.py \
   --out /tmp/cs_knowledge.json
 ```
 
-- Script tự đọc `knowledge/INDEX.md` để định vị nhanh, trích sẵn `core_summary` + danh sách `atomic_blocks` (`K01..Kn`), và gắn cờ `is_expired: true` nếu bài `trending` đã quá hạn `valid_until`.
-- Mặc định chỉ lấy bài `verified`; thêm `--include-draft` nếu người dùng muốn dựng thử từ bản nháp trong `_inbox/` (hoặc `--file /path/to/file.md`).
+- Tự ưu tiên `knowledge/INDEX.md`, bóc `core_summary` + `atomic_blocks` (`K01..Kn`), cảnh báo nếu bài `trending` quá hạn `valid_until`.
 
-## 2. Viết kịch bản Video & Social (0đ API LLM)
-
-Dùng AI trong phiên hiện tại chuyển `core_summary` + `atomic_blocks` (`K01..Kn`) thành `/tmp/cs_script.json` theo hướng dẫn ở `references/video-style-and-schema.md`. Nếu `is_expired: true`, báo người dùng trước khi dựng.
-
-## 3. Dựng video MP4 (khóa 1 giọng Việt `vi-VN-NamMinhNeural`)
+## 2. Tạo trọn bộ Bài viết Social đa kênh (Facebook, X, Threads, LinkedIn, Caption Video)
 
 ```bash
+python3 skills/content-studio/scripts/generate_social_posts.py \
+  --knowledge /tmp/cs_knowledge.json \
+  --out-dir ./output/social
+```
+
+- Xuất đồng thời `social_posts.md` (dễ đọc duyệt) và `social_posts.json` (để auto-post tự lấy đúng bài cho từng nền tảng), bám 100% số liệu nguồn và gắn CTA về web `SecondBrain`.
+
+## 3. Viết kịch bản & Dựng Video Whiteboard Hand-Draw (Grok mặc định)
+
+```bash
+# 3a. Grok viết kịch bản chuẩn 8-12s/cảnh (short 9:16 hoặc long 16:9)
+python3 skills/content-studio/scripts/generate_script_grok.py \
+  --knowledge /tmp/cs_knowledge.json \
+  --format short \
+  --out /tmp/cs_script.json
+
+# 3b. Dựng video MP4 (tự ưu tiên ảnh Grok grok-imagine-image $0.02/ảnh 2K nếu có XAI_API_KEY)
 python3 skills/content-studio/scripts/render_video.py \
   --script /tmp/cs_script.json \
   --style whiteboard_hand \
-  --aspect 16:9 \
-  --batch \
+  --aspect 9:16 \
+  --image-mode auto \
   --out-dir ./output
 ```
 
-- `--batch` *(Khuyên dùng cho video dài / Full HD 16:9)*: Gửi toàn bộ prompt qua **OpenAI Batch API** — **giảm 50% chi phí**, giữ nguyên ảnh lẻ full nét `1536×1024` (hoặc `1024×1536`), chuyển cảnh mượt bằng hiệu ứng tan nền trắng.
-- `--grid-2x2`: Dùng khi cần lấy nhanh trong vài chục giây (gom 4 cảnh/lần gọi, giảm 4× chi phí; độ phân giải mỗi ô thấp hơn `--batch`).
-- Có thể đổi `--image-mode svg` (0đ) hoặc `--image-mode custom --assets-dir ./scenes`.
+- `--image-mode auto`: Tự chọn theo thứ tự `custom` → `grok` (`XAI_API_KEY`, mặc định) → `openai` (`OPENAI_API_KEY`) → `svg` (0đ).
+- Nếu dùng OpenAI cho video dài 16:9 muốn giảm 50% chi phí mà giữ full nét `1536×1024`, dùng `--batch`.
 
-## 4. Duyệt & Đăng đa kênh (chỉ đăng khi người dùng xác nhận)
+## 4. Gửi duyệt & Auto-Post đa nền tảng (Bắt buộc có xác nhận người dùng)
 
-Gửi video `.mp4` + caption cho người dùng duyệt. **Tuyệt đối không tự đăng.** Chỉ chạy khi người dùng xác nhận:
+1. Gửi bản nháp (`social_posts.md` + `final_remake_vi.mp4`) trong chat hoặc qua Telegram (`notify_telegram.py`) để người dùng duyệt.
+2. **Tuyệt đối không tự đăng.** Không có `--confirm` thì script chỉ chạy ở chế độ xem trước (`DRY_RUN`). Chỉ thêm `--confirm` sau khi người dùng xác nhận rõ nền tảng:
 
 ```bash
+# Đăng bài viết chữ đa kênh (Facebook, X, Threads, LinkedIn)
 python3 skills/content-studio/scripts/publish_social.py \
+  --type text \
+  --from-json ./output/social/social_posts.json \
+  --platforms facebook,x,threads,linkedin \
+  --confirm
+
+# Đăng bài viết kèm ảnh sơ đồ Whiteboard
+python3 skills/content-studio/scripts/publish_social.py \
+  --type photo \
+  --from-json ./output/social/social_posts.json \
+  --photos ./output/ep01/scene_00.png \
+  --platforms facebook,instagram,x,threads,linkedin \
+  --confirm
+
+# Đăng video MP4 lên TikTok, YouTube, Instagram, Facebook
+python3 skills/content-studio/scripts/publish_social.py \
+  --type video \
   --video ./output/ep01/final_remake_vi.mp4 \
-  --title "Tiêu đề video" \
-  --caption "Caption + #hashtag" \
+  --from-json ./output/social/social_posts.json \
   --platforms tiktok,youtube,instagram,facebook \
   --confirm
 ```

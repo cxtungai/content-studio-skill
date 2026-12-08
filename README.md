@@ -1,31 +1,25 @@
-# Content Studio Skill
+# Content Studio Skill v3
 
-Bộ **Agent Skill độc lập** đọc tri thức đã duyệt (`verified`) từ repo [`SecondBrain`](https://github.com/cxtungai/SecondBrain) để sản xuất **chuỗi video ngắn ~1 phút** (`Dark Documentary × Whiteboard`, khóa 1 giọng tiếng Việt `Edge TTS`) + **bài post social** và đăng đa kênh có duyệt (**TikTok, YouTube Shorts, Instagram Reels, Facebook Reels**).
+Bộ **Agent Skill độc lập** đọc tri thức đã duyệt (`verified`) từ repo [`SecondBrain`](https://github.com/cxtungai/SecondBrain) để vận hành trọn quy trình nội dung đa kênh với **Grok (`XAI_API_KEY`) làm mặc định**:
 
-- **0đ tiền API viết bài:** Toàn bộ khâu đọc tri thức, tách series và viết kịch bản chạy trực tiếp bằng gói subscription AI của bạn (**Claude Code**, **Codex CLI**, **Gemini CLI**, **Cursor**).
-- **Tách biệt hoàn toàn khỏi `SecondBrain`:** Mọi file MP4/PNG/MP3 nặng nằm ở `./output/` ngoài git, giữ kho tri thức `.md` luôn siêu nhẹ.
+1. **Tạo bài viết Social đa kênh** (`generate_social_posts.py`): Facebook, X (Twitter), Threads, LinkedIn + Caption video ngắn, bám 100% số liệu nguồn và gắn phễu điều hướng về web `SecondBrain`.
+2. **Dựng Video Whiteboard Hand-Draw 9:16 & 16:9** (`generate_script_grok.py` + `render_video.py`): Bàn tay vẽ dần từng nét khớp 1-1 lời đọc (`8–12 giây/cảnh`), chuyển cảnh mượt tan nền trắng, lồng tiếng Việt Edge TTS.
+3. **Gửi duyệt & Auto-Post đa nền tảng** (`notify_telegram.py` + `publish_social.py`): Hỗ trợ đăng **Bài viết chữ**, **Bài viết ảnh/carousel** và **Video MP4** qua Upload-Post (TikTok, YouTube, Instagram, Facebook, X, Threads, LinkedIn) với **khóa duyệt bắt buộc `--confirm`** (không có `--confirm` chỉ chạy `DRY_RUN` xem trước).
 
 ## Cài đặt nhanh
 
 ```bash
 pip install -r requirements.txt
 bash install.sh
-```
-
-Cài đặt đường dẫn tới kho `SecondBrain` trên máy bạn (mặc định `../SecondBrain`):
-
-```bash
 export SECONDBRAIN_DIR="/duong/dan/toi/SecondBrain"
+export XAI_API_KEY="xai-..."              # Grok mặc định (kịch bản + bài social + ảnh grok-imagine-image)
+export UPLOAD_POST_API_KEY="..."          # Đăng đa kênh khi bạn xác nhận --confirm
 ```
 
-## Cách dùng trong Claude Code / Codex CLI
+## Chế độ ảnh (`--image-mode`)
 
-Gõ trực tiếp:
-- `/content-studio price-action`
-- `/content-studio 7 nguyên lý cốt lõi của học tập`
-
-Chế độ ảnh (`--image-mode`):
-- `svg` (**0đ**): Xuất khung hình Whiteboard & Dark Documentary bằng HTML/SVG qua Chrome headless.
-- `openai`: Vẽ tranh nghệ thuật bằng `gpt-image-2` (cần `OPENAI_API_KEY`).
-- `custom`: Dùng thư mục ảnh PNG tự tạo từ Chrome gói sub ChatGPT Plus / Gemini Pro (`--assets-dir`).
-- `auto`: Tự ưu tiên `custom` → `openai` → `svg`.
+- `grok` *(Mặc định khi có `XAI_API_KEY`)*: `grok-imagine-image` (dùng chung quỹ tuần gói Grok Plus/Premium hoặc $0,02/ảnh 2K).
+- `openai`: `gpt-image-2` (thêm `--batch` để giảm 50% giữ ảnh full `1536×1024`, hoặc `--grid-2x2` nhanh).
+- `custom`: Thư mục ảnh PNG có sẵn (`--assets-dir`).
+- `svg` (**0đ**): Xuất khung hình HTML/SVG qua Chrome headless.
+- `auto`: Tự ưu tiên `custom` → `grok` → `openai` → `svg`.

@@ -124,6 +124,50 @@ def _render_openai_image(
     out_png.write_bytes(base64.b64decode(b64))
 
 
+def _render_grok_image(
+    seg: dict[str, Any],
+    out_png: Path,
+    api_key: str,
+    style: str = "whiteboard_hand",
+    aspect: str = "9:16",
+    model: str = "grok-imagine-image",
+) -> None:
+    if style == "whiteboard_hand":
+        prefix = (
+            "Pure solid white #FFFFFF background, clean black-ink hand-drawn whiteboard explainer doodle illustration "
+            "(VideoScribe style) with bold crisp black marker outlines, minimal selective green and red accent strokes, "
+            "clear visual metaphors and simple editorial characters, centered with generous white margin, "
+            "strictly zero text, zero letters, zero words, zero numbers: "
+        )
+    else:
+        prefix = (
+            "Editorial finance infographic illustration, minimalist high-contrast dark slate or clean whiteboard sketch "
+            "with subtle emerald and crimson accents, zero text, zero letters, zero numbers: "
+        )
+    prompt = prefix + str(seg.get("visual_prompt") or seg.get("headline") or "")
+    body = json.dumps(
+        {
+            "model": model,
+            "prompt": prompt,
+            "aspect_ratio": aspect,
+            "response_format": "b64_json",
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.x.ai/v1/images/generations",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "content-studio-skill/2.0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=90) as resp:
+        data = json.loads(resp.read().decode())
+    b64 = data["data"][0]["b64_json"]
+    out_png.write_bytes(base64.b64decode(b64))
+
+
 def _render_openai_grid_2x2(
     batch_segs: list[dict[str, Any]],
     out_pngs: list[Path],
@@ -220,6 +264,7 @@ async def render_episode(
     style: str = "dark_whiteboard",
     aspect: str = "9:16",
     grid_2x2: bool = False,
+    grok_model: str = "grok-imagine-image",
 ) -> Path:
     ep_num = int(ep.get("episode_num") or 1)
     ep_dir = out_dir / f"ep{ep_num:02d}"
@@ -249,8 +294,9 @@ async def render_episode(
     subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_audio), "-c", "copy", str(full_audio)], check=True, capture_output=True)
 
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    xai_key = os.getenv("XAI_API_KEY", "").strip()
     pregenerated: set[int] = set()
-    if grid_2x2 and (image_mode == "openai" or (image_mode == "auto" and api_key)):
+    if grid_2x2 and (image_mode == "openai" or (image_mode == "auto" and not xai_key and api_key)):
         if not api_key:
             raise RuntimeError("Cần OPENAI_API_KEY để dùng chế độ --grid-2x2.")
         for b_start in range(0, len(segments), 4):
@@ -279,6 +325,10 @@ async def render_episode(
                 raise FileNotFoundError(f"Thiếu ảnh custom: {custom_candidate}")
             if custom_candidate.resolve() != img_png.resolve():
                 shutil.copyfile(custom_candidate, img_png)
+        elif image_mode == "grok" or (image_mode == "auto" and xai_key):
+            if not xai_key:
+                raise RuntimeError("Cần XAI_API_KEY để dùng chế độ --image-mode grok.")
+            _render_grok_image(seg, img_png, xai_key, style=style, aspect=aspect, model=grok_model)
         elif image_mode == "openai" or (image_mode == "auto" and api_key):
             _render_openai_image(seg, img_png, api_key, style=style, aspect=aspect)
         else:
@@ -369,6 +419,7 @@ async def _amain(args: argparse.Namespace) -> int:
             style=style,
             aspect=aspect,
             grid_2x2=args.grid_2x2 and not args.batch,
+            grok_model=args.grok_model,
         )
         dur = _probe_duration(mp4)
         print(f"OK ep{ep.get('episode_num', 1):02d} -> {mp4} ({dur:.1f}s)")
@@ -380,12 +431,13 @@ def main() -> int:
     parser.add_argument("--script", required=True, help="Path to script JSON")
     parser.add_argument("--style", choices=["dark_whiteboard", "whiteboard_hand"], default="", help="Visual style preset")
     parser.add_argument("--aspect", choices=["9:16", "16:9"], default="", help="Aspect ratio (9:16 vertical or 16:9 landscape)")
-    parser.add_argument("--image-mode", choices=["auto", "svg", "openai", "custom"], default="auto")
-    parser.add_argument("--batch", action="store_true", help="Use OpenAI Batch API (50% cheaper, full 1536x1024/1024x1536 resolution per scene)")
+    parser.add_argument("--image-mode", choices=["auto", "svg", "openai", "grok", "custom"], default="auto")
+    parser.add_argument("--grok-model", default="grok-imagine-image", help="Grok image model (grok-imagine-image or grok-imagine-image-2.0)")
+    parser.add_argument("--batch", action="store_true", help="Use OpenAI Batch API (50%% cheaper, full 1536x1024/1024x1536 resolution per scene)")
     parser.add_argument("--grid-2x2", action="store_true", help="Generate 4 scenes per OpenAI API call in a 2x2 grid and auto-slice (4x cheaper)")
     parser.add_argument("--assets-dir", default="", help="Directory containing custom scene_00.png..scene_NN.png")
     parser.add_argument("--voice", default="", help="Edge TTS voice override")
-    parser.add_argument("--rate", default="", help="Edge TTS rate override (e.g. +18%)")
+    parser.add_argument("--rate", default="", help="Edge TTS rate override (e.g. +18%%)")
     parser.add_argument("--out-dir", default="./output", help="Output folder (kept outside git)")
     return asyncio.run(_amain(parser.parse_args()))
 

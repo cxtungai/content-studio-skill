@@ -55,6 +55,7 @@ Tài liệu tham chiếu tầng 3 của `content-studio-skill`.
 - `--batch` *(Khuyên dùng cho video ngang 16:9 Full HD & video dài 20–30 phút)*: Gửi lô prompt qua **OpenAI Batch API** (`scripts/batch_images.py`), **giảm 50% chi phí** mà giữ nguyên độ phân giải full `1536×1024` / `1024×1536`.
 - `--grid-2x2`: Gọi 1 lần API sinh lưới 2×2 rồi cắt 4 ảnh (nhanh, giảm 4× chi phí; hợp với video dọc/nháp nhanh).
 - `--image-mode svg` (**0đ**): HTML/SVG → PNG 1080×1920 qua Chrome headless, tiếng Việt sắc nét 100%.
-- `--image-mode openai`: `gpt-image-2` (cần `OPENAI_API_KEY`).
-- `--image-mode custom`: Thư mục ảnh PNG tự tạo từ gói sub ChatGPT Plus / Gemini Pro (`--assets-dir ./scenes`).
-- `--image-mode auto`: `custom` → `openai` (nếu có key) → `svg` (0đ).
+- `--image-mode grok` *(Mặc định khi có `XAI_API_KEY`)*: `grok-imagine-image` ($0,02/ảnh 1K–2K, dùng chung quỹ tuần gói Grok Plus/Premium) hoặc `--grok-model grok-imagine-image-2.0`.
+- `--image-mode openai`: `gpt-image-2` (cần `OPENAI_API_KEY`; thêm `--batch` để giảm 50% giữ full nét `1536×1024`).
+- `--image-mode custom`: Thư mục ảnh PNG có sẵn (`--assets-dir ./scenes`).
+- `--image-mode auto`: `custom` → `grok` → `openai` → `svg` (0đ).
