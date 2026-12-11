@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""Render @easy.trading_-style 9:16 animated chart-replay videos with 3D perspective camera,
-neon glow, chromatic aberration, particle bursts, expressive trader character reactions,
-mid-video SecondBrain knowledge card, and beat-synced Bar Replay payoff (0% AI voice).
+"""Render authentic TradingView-style 9:16 chart-replay videos using REAL historical OHLCV candles
+(Binance public API) + auto-detected textbook breakout patterns + real price/time axes & volume bars
++ expressive trader character reactions + mid-video SecondBrain knowledge card (0% AI voice).
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import math
 import subprocess
+import urllib.request
 import wave
 from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 FONT_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
@@ -42,198 +44,183 @@ def _ease_out_back(t: float) -> float:
     return 1.0 + c3 * ((t - 1.0) ** 3) + c1 * ((t - 1.0) ** 2)
 
 
-def _generate_bullish_flag_ohlc() -> tuple[list[tuple[float, float, float, float]], dict[str, Any]]:
-    """Generate realistic OHLC candles forming a textbook Bullish Flag breakout -> 100% Target."""
-    rng = np.random.default_rng(42)
-    candles: list[tuple[float, float, float, float]] = []
-    # Base consolidation (0..7)
-    price = 100.0
-    for _ in range(8):
-        o = price
-        c = o + rng.uniform(-0.9, 1.1)
-        h = max(o, c) + rng.uniform(0.3, 1.2)
-        l = min(o, c) - rng.uniform(0.3, 1.2)
-        candles.append((o, h, l, c))
-        price = c
+def _fetch_real_binance_setup(
+    symbol: str = "ETHUSDT",
+    interval: str = "1h",
+    limit: int = 1000,
+) -> tuple[list[tuple[int, float, float, float, float, float]], dict[str, Any]]:
+    """Fetch real OHLCV candles from Binance public API and find the cleanest Bullish Flag breakout."""
+    url = f"https://data-api.binance.vision/api/v3/klines?symbol={symbol.upper()}&interval={interval}&limit={limit}"
+    req = urllib.request.Request(url, headers={"User-Agent": "content-studio-skill/3.1"})
+    raw = json.loads(urllib.request.urlopen(req, timeout=15).read().decode())
+    ks = [(int(r[0]) // 1000, float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[5])) for r in raw]
 
-    # Flagpole impulse (8..17): strong bullish rally from ~100 to ~128
-    pole_start_idx = 8
-    pole_start_low = min(c[2] for c in candles[6:9])
-    steps = [2.4, 3.1, -0.6, 4.2, 3.8, -0.8, 4.5, 4.1, 3.9, 3.2]
-    for d in steps:
-        o = price
-        c = o + d
-        h = max(o, c) + rng.uniform(0.4, 1.5)
-        l = min(o, c) - rng.uniform(0.3, 1.2)
-        candles.append((o, h, l, c))
-        price = c
-    pole_top_idx = 17
-    pole_top_high = max(c[1] for c in candles[15:18])
+    min_pct = 0.02 if interval == "1h" else (0.03 if interval == "4h" else 0.012)
+    best = None
+    for i in range(10, len(ks) - 45):
+        for pole_len in range(5, 14):
+            p0_low = min(k[3] for k in ks[i : i + 2])
+            top_idx = i + pole_len
+            p1_high = ks[top_idx][2]
+            pole_h = p1_high - p0_low
+            if pole_h / p0_low < min_pct:
+                continue
+            bulls = sum(1 for k in ks[i : top_idx + 1] if k[4] >= k[1])
+            if bulls / (pole_len + 1) < 0.55:
+                continue
+            for flag_len in range(8, 22):
+                brk_idx = top_idx + flag_len
+                if brk_idx + 18 >= len(ks):
+                    continue
+                flag_bars = ks[top_idx + 1 : brk_idx]
+                f_low = min(k[3] for k in flag_bars)
+                f_high = max(k[2] for k in flag_bars)
+                retrace = (p1_high - f_low) / pole_h
+                if not (0.15 <= retrace <= 0.55):
+                    continue
+                if f_high > p1_high * 1.005:
+                    continue
+                res_level = max(k[2] for k in flag_bars[1:])
+                if ks[brk_idx][4] <= res_level:
+                    continue
+                entry = res_level
+                stop = f_low - pole_h * 0.06
+                target = entry + pole_h * 0.80
+                hit_idx = None
+                stopped = False
+                for j in range(brk_idx, min(len(ks), brk_idx + 24)):
+                    if ks[j][3] <= stop:
+                        stopped = True
+                        break
+                    if ks[j][2] >= target:
+                        hit_idx = j
+                        break
+                if not stopped and hit_idx and (hit_idx - brk_idx) >= 4:
+                    score = (pole_h / p0_low) * 100 - abs(retrace - 0.35) * 35
+                    if best is None or score > best[0]:
+                        best = (score, i, top_idx, brk_idx, hit_idx, p0_low, p1_high, entry, stop, target, f_low)
 
-    # Flag channel (18..37): gentle downward-sloping consolidation touching resistance & support
-    flag_targets = [
-        125.5, 123.8, 121.4, 119.5,  # swing down 1
-        121.8, 124.2, 126.2,          # swing up 1
-        124.0, 121.5, 118.8, 117.2,  # swing down 2
-        119.6, 122.4, 125.0,          # swing up 2
-        122.8, 119.8, 116.5,          # swing down 3
-        118.9, 121.8, 124.4,          # approach breakout
-    ]
-    for tgt in flag_targets:
-        o = price
-        c = tgt + rng.uniform(-0.35, 0.35)
-        h = max(o, c) + rng.uniform(0.5, 1.4)
-        l = min(o, c) - rng.uniform(0.5, 1.4)
-        candles.append((o, h, l, c))
-        price = c
+    if not best:
+        raise RuntimeError(f"Không tìm thấy mẫu hình Bullish Flag rõ nét trong {limit} nến gần nhất của {symbol} {interval}.")
 
-    # Breakout & Rally to 100% Target (38..53)
-    breakout_idx = 38
-    pole_height = pole_top_high - pole_start_low
-    target_price = candles[37][3] + pole_height * 0.96
-    rally_n = 15
-    for i in range(rally_n):
-        frac = (i + 1) / rally_n
-        # Realistic pullback on bar 3-4, then clean acceleration into target
-        wave_off = -2.2 if i == 3 else (-1.1 if i == 4 else (0.9 if i == 9 else 0.0))
-        nxt = candles[37][3] + (target_price - candles[37][3]) * (frac ** 0.92) + wave_off
-        o = price
-        c = nxt
-        h = max(o, c) + rng.uniform(0.6, 1.8)
-        l = min(o, c) - rng.uniform(0.4, 1.4)
-        candles.append((o, h, l, c))
-        price = c
-    # 2 follow-through candles slightly above target
-    for d in [1.4, -0.9]:
-        o = price
-        c = o + d
-        candles.append((o, max(o, c) + 1.2, min(o, c) - 0.8, c))
-        price = c
+    _, i, top_idx, brk_idx, hit_idx, p0_low, p1_high, entry, stop, target, f_low = best
+    # Slice a clean viewing window: 8 bars before flagpole -> 4 bars after target hit
+    w_start = max(0, i - 8)
+    w_end = min(len(ks), hit_idx + 5)
+    window = ks[w_start:w_end]
 
+    # Re-index relative to window
+    pi = i - w_start
+    ti = top_idx - w_start
+    bi = brk_idx - w_start
+    hi = hit_idx - w_start
+
+    # Compute actual swing pivots inside the flag consolidation for authentic zig-zag tracing
+    flag_slice = window[ti : bi + 1]
+    swings = [(ti, window[ti][2])]
+    mid1 = ti + max(2, (bi - ti) // 4)
+    mid2 = ti + max(4, (bi - ti) // 2)
+    mid3 = ti + max(6, int((bi - ti) * 0.78))
+    low1_i = min(range(ti + 1, mid2), key=lambda k: window[k][3])
+    hi1_i = max(range(low1_i, min(bi, mid3 + 1)), key=lambda k: window[k][2])
+    low2_i = min(range(hi1_i, bi), key=lambda k: window[k][3])
+    swings.extend([(low1_i, window[low1_i][3]), (hi1_i, window[hi1_i][2]), (low2_i, window[low2_i][3]), (bi - 1, entry)])
+
+    # Resistance & support lines connecting real highs/lows of the flag
+    res_p0 = (ti, p1_high)
+    res_p1 = (bi - 1, entry)
+    sup_p0 = (low1_i, window[low1_i][3])
+    sup_p1 = (low2_i if low2_i > low1_i else bi - 1, f_low)
+
+    rr = (target - entry) / max(1e-6, entry - stop)
+    dt_start = datetime.datetime.fromtimestamp(window[pi][0], datetime.timezone.utc).strftime("%d/%m/%Y")
     meta = {
-        "pole_start": (pole_start_idx, pole_start_low),
-        "pole_top": (pole_top_idx, pole_top_high),
-        "flag_swings": [
-            (pole_top_idx, pole_top_high),
-            (21, candles[21][2]),
-            (24, candles[24][1]),
-            (28, candles[28][2]),
-            (31, candles[31][1]),
-            (34, candles[34][2]),
-            (37, candles[37][1]),
-        ],
-        "res_line": ((17, pole_top_high + 0.4), (37, candles[37][1] + 0.3)),
-        "sup_line": ((21, candles[21][2] - 0.4), (34, candles[34][2] - 0.4)),
-        "breakout_idx": breakout_idx,
-        "entry_price": candles[37][1] + 0.3,
-        "stop_price": candles[34][2] - 0.8,
-        "target_price": target_price,
-        "target_hit_idx": breakout_idx + rally_n - 1,
+        "symbol": symbol.upper(),
+        "interval": interval,
+        "exchange": "BINANCE",
+        "date_label": dt_start,
+        "pole_start": (pi, p0_low),
+        "pole_top": (ti, p1_high),
+        "flag_swings": swings,
+        "res_line": (res_p0, res_p1),
+        "sup_line": (sup_p0, sup_p1),
+        "breakout_idx": bi,
+        "entry_price": entry,
+        "stop_price": stop,
+        "target_price": target,
+        "target_hit_idx": hi,
+        "rr_ratio": rr,
+        "pole_pct": (p1_high - p0_low) / p0_low * 100.0,
     }
-    return candles, meta
+    return window, meta
 
 
-def _draw_trader_character(
-    mood: str = "thinking",
-    size: int = 210,
-    bounce: float = 0.0,
-) -> Image.Image:
-    """Draw a crisp expressive cartoon trader avatar sticker with transparent background.
-
-    moods: 'thinking' (spotting pattern), 'alert' (entry signal), 'explain' (knowledge card), 'celebrate' (target hit!)
-    """
+def _draw_trader_character(mood: str = "thinking", size: int = 200, bounce: float = 0.0) -> Image.Image:
     im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     cx, cy = size // 2, size // 2 + int(math.sin(bounce * math.pi * 2) * 4)
     r = int(size * 0.38)
-
-    # Outer glowing ring matching mood
     ring_colors = {
-        "thinking": (56, 189, 248, 255),
+        "thinking": (14, 165, 233, 255),
         "alert": (236, 72, 153, 255),
-        "explain": (168, 85, 247, 255),
-        "celebrate": (34, 197, 94, 255),
+        "explain": (124, 58, 237, 255),
+        "celebrate": (22, 163, 74, 255),
     }
-    rc = ring_colors.get(mood, (56, 189, 248, 255))
-    d.ellipse((cx - r - 10, cy - r - 10, cx + r + 10, cy + r + 10), fill=(15, 23, 42, 235), outline=rc, width=6)
-
-    # Hoodie / shoulders
+    rc = ring_colors.get(mood, (14, 165, 233, 255))
+    d.ellipse((cx - r - 10, cy - r - 10, cx + r + 10, cy + r + 10), fill=(15, 23, 42, 240), outline=rc, width=6)
     d.pieslice((cx - r + 6, cy + int(r * 0.28), cx + r - 6, cy + r + 24), 180, 360, fill=(30, 41, 59, 255), outline=(226, 232, 240, 255), width=3)
-
-    # Head
     hr = int(r * 0.56)
     hy = cy - int(r * 0.08)
     d.ellipse((cx - hr, hy - hr, cx + hr, hy + hr), fill=(254, 215, 170, 255), outline=(15, 23, 42, 255), width=4)
-
-    # Hair tuft
     d.pieslice((cx - hr - 2, hy - hr - 4, cx + hr + 2, hy + int(hr * 0.15)), 190, 350, fill=(30, 41, 59, 255))
-
-    # Eyes & expression by mood
-    ex = int(hr * 0.36)
-    ey = hy - int(hr * 0.06)
+    ex, ey = int(hr * 0.36), hy - int(hr * 0.06)
     if mood == "thinking":
-        # Looking sideways with raised eyebrow + hand on chin
         d.ellipse((cx - ex - 7, ey - 8, cx - ex + 7, ey + 8), fill=(15, 23, 42, 255))
         d.ellipse((cx + ex - 7, ey - 8, cx + ex + 7, ey + 8), fill=(15, 23, 42, 255))
-        d.ellipse((cx - ex - 2, ey - 5, cx - ex + 3, ey), fill=(255, 255, 255, 255))
-        d.ellipse((cx + ex - 2, ey - 5, cx + ex + 3, ey), fill=(255, 255, 255, 255))
         d.line((cx - ex - 10, ey - 14, cx - ex + 8, ey - 12), fill=(15, 23, 42, 255), width=4)
         d.line((cx + ex - 8, ey - 18, cx + ex + 10, ey - 14), fill=(15, 23, 42, 255), width=4)
         d.arc((cx - 10, hy + 10, cx + 12, hy + 24), 190, 350, fill=(15, 23, 42, 255), width=4)
-        # Small speech badge "?"
-        d.ellipse((size - 50, 12, size - 8, 54), fill=(56, 189, 248, 255), outline=(255, 255, 255, 255), width=3)
-        d.text((size - 36, 17), "?", fill=(15, 23, 42, 255), font=_font(26, True))
+        d.ellipse((size - 50, 10, size - 8, 52), fill=(14, 165, 233, 255), outline=(255, 255, 255, 255), width=3)
+        d.text((size - 36, 15), "?", fill=(255, 255, 255, 255), font=_font(26, True))
     elif mood == "alert":
-        # Wide focused eyes + glowing target reticle badge
         d.ellipse((cx - ex - 10, ey - 10, cx - ex + 10, ey + 10), fill=(255, 255, 255, 255), outline=(15, 23, 42, 255), width=3)
         d.ellipse((cx + ex - 10, ey - 10, cx + ex + 10, ey + 10), fill=(255, 255, 255, 255), outline=(15, 23, 42, 255), width=3)
         d.ellipse((cx - ex - 4, ey - 4, cx - ex + 4, ey + 4), fill=(236, 72, 153, 255))
         d.ellipse((cx + ex - 4, ey - 4, cx + ex + 4, ey + 4), fill=(236, 72, 153, 255))
         d.ellipse((cx - 8, hy + 10, cx + 8, hy + 26), fill=(15, 23, 42, 255))
-        d.ellipse((size - 52, 10, size - 8, 54), fill=(236, 72, 153, 255), outline=(255, 255, 255, 255), width=3)
-        d.text((size - 35, 15), "!", fill=(255, 255, 255, 255), font=_font(28, True))
+        d.ellipse((size - 52, 8, size - 8, 52), fill=(236, 72, 153, 255), outline=(255, 255, 255, 255), width=3)
+        d.text((size - 35, 13), "!", fill=(255, 255, 255, 255), font=_font(28, True))
     elif mood == "explain":
-        # Smart glasses + confident smile
-        d.rectangle((cx - ex - 14, ey - 10, cx - ex + 14, ey + 10), fill=(255, 255, 255, 210), outline=(15, 23, 42, 255), width=3)
-        d.rectangle((cx + ex - 14, ey - 10, cx + ex + 14, ey + 10), fill=(255, 255, 255, 210), outline=(15, 23, 42, 255), width=3)
+        d.rectangle((cx - ex - 14, ey - 10, cx - ex + 14, ey + 10), fill=(255, 255, 255, 220), outline=(15, 23, 42, 255), width=3)
+        d.rectangle((cx + ex - 14, ey - 10, cx + ex + 14, ey + 10), fill=(255, 255, 255, 220), outline=(15, 23, 42, 255), width=3)
         d.line((cx - ex + 14, ey, cx + ex - 14, ey), fill=(15, 23, 42, 255), width=3)
         d.ellipse((cx - ex - 4, ey - 4, cx - ex + 4, ey + 4), fill=(15, 23, 42, 255))
         d.ellipse((cx + ex - 4, ey - 4, cx + ex + 4, ey + 4), fill=(15, 23, 42, 255))
         d.arc((cx - 14, hy + 6, cx + 14, hy + 26), 15, 165, fill=(15, 23, 42, 255), width=4)
     else:
-        # Celebrate: green star/dollar eyes + huge grin + UP arrow badge
         d.text((cx - ex - 9, ey - 14), "$", fill=(22, 163, 74, 255), font=_font(26, True))
         d.text((cx + ex - 9, ey - 14), "$", fill=(22, 163, 74, 255), font=_font(26, True))
         d.pieslice((cx - 18, hy + 4, cx + 18, hy + 30), 0, 180, fill=(220, 38, 38, 255), outline=(15, 23, 42, 255), width=3)
-        d.ellipse((size - 56, 8, size - 8, 56), fill=(34, 197, 94, 255), outline=(255, 255, 255, 255), width=3)
-        d.text((size - 45, 15), "TP", fill=(15, 23, 42, 255), font=_font(20, True))
+        d.ellipse((size - 56, 8, size - 8, 56), fill=(22, 163, 74, 255), outline=(255, 255, 255, 255), width=3)
+        d.text((size - 45, 15), "TP", fill=(255, 255, 255, 255), font=_font(20, True))
     return im
 
 
-def _draw_knowledge_card(card_w: int, card_h: int, progress: float, title: str, bullets: list[str]) -> Image.Image:
-    """Draw the mid-video SecondBrain knowledge card with mini schematic + animated pointing hand."""
+def _draw_knowledge_card(card_w: int, card_h: int, progress: float, title: str, subtitle: str, bullets: list[str]) -> Image.Image:
     im = Image.new("RGBA", (card_w, card_h), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
+    d.rounded_rectangle((14, 18, card_w - 6, card_h - 6), radius=34, fill=(15, 23, 42, 120))
+    d.rounded_rectangle((6, 6, card_w - 14, card_h - 14), radius=34, fill=(255, 255, 255, 252), outline=(37, 99, 235, 255), width=5)
+    d.rounded_rectangle((6, 6, card_w - 14, 124), radius=34, fill=(15, 23, 42, 255))
+    d.rectangle((6, 86, card_w - 14, 124), fill=(15, 23, 42, 255))
+    d.text((38, 22), subtitle, fill=(56, 189, 248, 255), font=_font(20, True))
+    d.text((38, 56), title, fill=(255, 255, 255, 255), font=_font(34, True))
 
-    # Drop shadow + rounded card
-    d.rounded_rectangle((14, 18, card_w - 6, card_h - 6), radius=34, fill=(0, 0, 0, 130))
-    d.rounded_rectangle((6, 6, card_w - 14, card_h - 14), radius=34, fill=(248, 250, 252, 252), outline=(168, 85, 247, 255), width=5)
-
-    # Gradient-like header bar
-    d.rounded_rectangle((6, 6, card_w - 14, 118), radius=34, fill=(30, 27, 75, 255))
-    d.rectangle((6, 84, card_w - 14, 118), fill=(30, 27, 75, 255))
-    d.text((38, 24), "SECONDBRAIN • GHI CHÚ PRICE ACTION", fill=(192, 132, 252, 255), font=_font(20, True))
-    d.text((38, 56), title, fill=(255, 255, 255, 255), font=_font(36, True))
-
-    # Bullet points
-    y = 148
+    y = 152
     f_body = _font(25, False)
     for b in bullets[:4]:
         d.ellipse((38, y + 9, 50, y + 21), fill=(16, 185, 129, 255))
-        # Wrap cleanly at ~44 chars
-        words = b.split()
-        line = ""
-        lines = []
+        words, line, lines = b.split(), "", []
         for w in words:
             if len(line) + len(w) + 1 <= 42:
                 line = (line + " " + w).strip()
@@ -247,57 +234,30 @@ def _draw_knowledge_card(card_w: int, card_h: int, progress: float, title: str, 
             y += 34
         y += 14
 
-    # Mini Bullish Flag schematic box at bottom
     bx0, by0, bx1, by1 = 44, y + 10, card_w - 54, card_h - 92
-    d.rounded_rectangle((bx0, by0, bx1, by1), radius=20, fill=(15, 23, 42, 255), outline=(51, 65, 85, 255), width=3)
-    # Pole
-    p0 = (bx0 + 60, by1 - 35)
-    p1 = (bx0 + 185, by0 + 135)
-    d.line((p0, p1), fill=(34, 197, 94, 255), width=6)
-    # Flag channel
-    f_res = ((bx0 + 185, by0 + 135), (bx0 + 365, by0 + 165))
-    f_sup = ((bx0 + 205, by0 + 205), (bx0 + 360, by0 + 230))
-    d.polygon([f_res[0], f_res[1], f_sup[1], f_sup[0]], fill=(147, 51, 234, 90))
-    d.line(f_res, fill=(163, 230, 53, 255), width=4)
-    d.line(f_sup, fill=(250, 204, 21, 255), width=4)
-    # Breakout arrow to Target
-    b_start = f_res[1]
+    d.rounded_rectangle((bx0, by0, bx1, by1), radius=20, fill=(248, 250, 252, 255), outline=(203, 213, 225, 255), width=3)
+    p0, p1 = (bx0 + 60, by1 - 35), (bx0 + 185, by0 + 130)
+    d.line((p0, p1), fill=(22, 163, 74, 255), width=6)
+    f_res = ((bx0 + 185, by0 + 130), (bx0 + 365, by0 + 162))
+    f_sup = ((bx0 + 205, by0 + 200), (bx0 + 360, by0 + 226))
+    d.polygon([f_res[0], f_res[1], f_sup[1], f_sup[0]], fill=(251, 191, 36, 95))
+    d.line(f_res, fill=(15, 23, 42, 255), width=4)
+    d.line(f_sup, fill=(15, 23, 42, 255), width=4)
     b_end = (bx1 - 65, by0 + 48)
-    d.line((b_start, b_end), fill=(56, 189, 248, 255), width=6)
-    d.line(((bx0 + 350, by0 + 48), (bx1 - 30, by0 + 48)), fill=(56, 189, 248, 255), width=3)
-    d.text((bx1 - 165, by0 + 14), "TARGET 100%", fill=(56, 189, 248, 255), font=_font(20, True))
-    d.text((bx0 + 22, by1 - 80), "Cán cờ\n100%", fill=(148, 163, 184, 255), font=_font(18, True))
+    d.line((f_res[1], b_end), fill=(37, 99, 235, 255), width=6)
+    d.line(((bx0 + 350, by0 + 48), (bx1 - 30, by0 + 48)), fill=(22, 163, 74, 255), width=3)
+    d.text((bx1 - 165, by0 + 14), "TARGET", fill=(22, 163, 74, 255), font=_font(22, True))
 
-    # Animated pointer marker gliding from pole -> flag -> target
     pts = [p0, p1, f_res[1], b_end]
     seg_f = min(len(pts) - 1.001, max(0.0, progress * (len(pts) - 1)))
-    si = int(seg_f)
-    sf = seg_f - si
+    si, sf = int(seg_f), seg_f - int(seg_f)
     px = int(pts[si][0] + (pts[si + 1][0] - pts[si][0]) * sf)
     py = int(pts[si][1] + (pts[si + 1][1] - pts[si][1]) * sf)
-    # Stylized sleek stylus pointer
     d.ellipse((px - 11, py - 11, px + 11, py + 11), fill=(236, 72, 153, 230), outline=(255, 255, 255, 255), width=3)
-    d.line(((px + 6, py + 6), (px + 74, py + 58)), fill=(226, 232, 240, 255), width=10)
+    d.line(((px + 6, py + 6), (px + 72, py + 56)), fill=(30, 41, 59, 255), width=10)
     d.line(((px + 6, py + 6), (px + 20, py + 17)), fill=(236, 72, 153, 255), width=10)
-
-    # Footer CTA
-    d.text((44, card_h - 68), "cxtungai.github.io/SecondBrain", fill=(79, 70, 229, 255), font=_font(24, True))
+    d.text((44, card_h - 68), "cxtungai.github.io/SecondBrain", fill=(37, 99, 235, 255), font=_font(24, True))
     return im
-
-
-def _apply_neon_glow(bgr: np.ndarray, mask_bgr: np.ndarray, strength: float = 0.85) -> np.ndarray:
-    glow = cv2.GaussianBlur(mask_bgr, (0, 0), sigmaX=10, sigmaY=10)
-    return cv2.addWeighted(bgr, 1.0, glow, strength, 0)
-
-
-def _apply_chromatic_aberration(bgr: np.ndarray, shift: int = 3) -> np.ndarray:
-    if shift <= 0:
-        return bgr
-    out = bgr.copy()
-    # Shift red channel right, blue channel left subtly
-    out[:, shift:, 2] = bgr[:, :-shift, 2]
-    out[:, :-shift, 0] = bgr[:, shift:, 0]
-    return out
 
 
 def _draw_cursor(canvas: np.ndarray, x: int, y: int) -> None:
@@ -315,25 +275,21 @@ def _draw_dashed_line(
     p2: tuple[int, int],
     color: tuple[int, int, int],
     thickness: int = 4,
-    dash: int = 16,
-    gap: int = 12,
+    dash: int = 14,
+    gap: int = 10,
     progress: float = 1.0,
 ) -> tuple[int, int]:
     x1, y1 = p1
     x2, y2 = p2
-    ex = x1 + (x2 - x1) * progress
-    ey = y1 + (y2 - y1) * progress
+    ex, ey = x1 + (x2 - x1) * progress, y1 + (y2 - y1) * progress
     dist = math.hypot(ex - x1, ey - y1)
     if dist < 1:
         return int(ex), int(ey)
-    dx = (ex - x1) / dist
-    dy = (ey - y1) / dist
+    dx, dy = (ex - x1) / dist, (ey - y1) / dist
     cur = 0.0
     while cur < dist:
         nxt = min(dist, cur + dash)
-        sx, sy = int(x1 + dx * cur), int(y1 + dy * cur)
-        tx, ty = int(x1 + dx * nxt), int(y1 + dy * nxt)
-        cv2.line(canvas, (sx, sy), (tx, ty), color, thickness, cv2.LINE_AA)
+        cv2.line(canvas, (int(x1 + dx * cur), int(y1 + dy * cur)), (int(x1 + dx * nxt), int(y1 + dy * nxt)), color, thickness, cv2.LINE_AA)
         cur += dash + gap
     return int(ex), int(ey)
 
@@ -342,100 +298,67 @@ def _draw_particles(canvas: np.ndarray, cx: int, cy: int, age: float, seed: int 
     if age < 0.0 or age > 0.75:
         return
     rng = np.random.default_rng(seed)
-    colors = [(56, 189, 248), (168, 85, 247), (52, 211, 153), (250, 204, 21), (244, 114, 182)]
+    colors = [(235, 99, 37), (124, 58, 237), (34, 197, 94), (245, 158, 11), (236, 72, 153)]
     alpha = max(0.0, 1.0 - age / 0.75)
     for i in range(18):
-        ang = rng.uniform(0, math.pi * 2)
-        spd = rng.uniform(45, 175)
-        r = max(2, int(rng.uniform(4, 9) * alpha))
+        ang, spd = rng.uniform(0, math.pi * 2), rng.uniform(45, 170)
+        r = max(2, int(rng.uniform(4, 8) * alpha))
         px = int(cx + math.cos(ang) * spd * age)
         py = int(cy + math.sin(ang) * spd * age + 40 * age * age)
-        col = colors[i % len(colors)]
-        cv2.circle(canvas, (px, py), r, col, -1, cv2.LINE_AA)
+        cv2.circle(canvas, (px, py), r, colors[i % len(colors)], -1, cv2.LINE_AA)
 
 
-def _synth_electronic_beat(out_wav: Path, duration: float = 23.0, drop_time: float = 15.8) -> None:
-    """Synthesize a crisp royalty-free electronic build-up + bass drop + UI click SFX synced to drop_time."""
+def _synth_electronic_beat(out_wav: Path, duration: float = 24.0, drop_time: float = 16.0) -> None:
     sr = 44100
     n = int(sr * duration)
     t = np.linspace(0, duration, n, endpoint=False)
     sig = np.zeros(n, dtype=np.float64)
-
     bpm = 128.0
     beat_sec = 60.0 / bpm
-
-    # Warm dark synth pad throughout
-    freqs = [110.0, 164.81, 220.0, 261.63]
-    for f in freqs:
-        sig += 0.045 * np.sin(2 * np.pi * f * t)
-
-    # Kick & sub-bass
-    total_beats = int(duration / beat_sec)
-    for b in range(total_beats):
+    for f in (110.0, 164.81, 220.0, 261.63):
+        sig += 0.04 * np.sin(2 * np.pi * f * t)
+    for b in range(int(duration / beat_sec)):
         bt = b * beat_sec
         idx0 = int(bt * sr)
         if bt < drop_time - 2.0:
-            # Soft pulse during build-up
             kl = int(0.18 * sr)
             if idx0 + kl < n:
                 kt = np.linspace(0, 0.18, kl, endpoint=False)
-                f_sweep = 110 * np.exp(-kt * 22) + 42
-                env = np.exp(-kt * 16)
-                sig[idx0 : idx0 + kl] += 0.25 * env * np.sin(2 * np.pi * f_sweep * kt)
+                sig[idx0 : idx0 + kl] += 0.24 * np.exp(-kt * 16) * np.sin(2 * np.pi * (110 * np.exp(-kt * 22) + 42) * kt)
         elif bt < drop_time:
-            # Fast snare/riser roll right before drop!
             for sub in range(2):
                 s0 = idx0 + int(sub * beat_sec * 0.5 * sr)
                 sl = int(0.08 * sr)
                 if s0 + sl < n:
                     st = np.linspace(0, 0.08, sl, endpoint=False)
-                    noise = np.random.default_rng(b * 10 + sub).uniform(-1, 1, sl)
-                    sig[s0 : s0 + sl] += 0.22 * np.exp(-st * 30) * noise
+                    sig[s0 : s0 + sl] += 0.20 * np.exp(-st * 30) * np.random.default_rng(b * 10 + sub).uniform(-1, 1, sl)
         else:
-            # Heavy punchy drop kick + bassline + hi-hat!
             kl = int(0.24 * sr)
             if idx0 + kl < n:
                 kt = np.linspace(0, 0.24, kl, endpoint=False)
-                f_sweep = 145 * np.exp(-kt * 24) + 44
-                env = np.exp(-kt * 11)
-                sig[idx0 : idx0 + kl] += 0.58 * env * np.sin(2 * np.pi * f_sweep * kt)
-            # Off-beat bright hi-hat
+                sig[idx0 : idx0 + kl] += 0.56 * np.exp(-kt * 11) * np.sin(2 * np.pi * (145 * np.exp(-kt * 24) + 44) * kt)
             h0 = idx0 + int(0.5 * beat_sec * sr)
             hl = int(0.05 * sr)
             if h0 + hl < n:
                 ht = np.linspace(0, 0.05, hl, endpoint=False)
-                noise = np.random.default_rng(900 + b).uniform(-1, 1, hl)
-                sig[h0 : h0 + hl] += 0.14 * np.exp(-ht * 55) * noise
-            # Punchy synth lead arpeggio after drop
+                sig[h0 : h0 + hl] += 0.13 * np.exp(-ht * 55) * np.random.default_rng(900 + b).uniform(-1, 1, hl)
             arp = [220.0, 261.63, 329.63, 392.0]
-            af = arp[b % len(arp)]
             al = int(beat_sec * 0.85 * sr)
             if idx0 + al < n:
                 at = np.linspace(0, beat_sec * 0.85, al, endpoint=False)
-                sig[idx0 : idx0 + al] += 0.14 * np.exp(-at * 6) * np.sign(np.sin(2 * np.pi * af * at))
-
-    # Rising pitch sweep 2s before drop
-    r0 = int(max(0.0, drop_time - 2.2) * sr)
-    r1 = int(drop_time * sr)
+                sig[idx0 : idx0 + al] += 0.13 * np.exp(-at * 6) * np.sign(np.sin(2 * np.pi * arp[b % 4] * at))
+    r0, r1 = int(max(0.0, drop_time - 2.2) * sr), int(drop_time * sr)
     if r1 > r0:
         rt = np.linspace(0, (r1 - r0) / sr, r1 - r0, endpoint=False)
-        rf = 200.0 + 700.0 * (rt / ((r1 - r0) / sr)) ** 2
-        sig[r0:r1] += 0.14 * (rt / ((r1 - r0) / sr)) * np.sin(2 * np.pi * rf * rt)
-
-    # Soft UI pop ticks at key drawing moments
-    for pt in (1.5, 4.2, 6.8, 9.2, 11.4, 15.8, 19.6):
-        p0 = int(pt * sr)
-        pl = int(0.06 * sr)
+        sig[r0:r1] += 0.13 * (rt / ((r1 - r0) / sr)) * np.sin(2 * np.pi * (200.0 + 700.0 * (rt / ((r1 - r0) / sr)) ** 2) * rt)
+    for pt in (1.5, 4.2, 6.8, 9.2, 11.4, 16.0, 20.2):
+        p0, pl = int(pt * sr), int(0.06 * sr)
         if p0 + pl < n:
-            pt_arr = np.linspace(0, 0.06, pl, endpoint=False)
-            sig[p0 : p0 + pl] += 0.25 * np.exp(-pt_arr * 60) * np.sin(2 * np.pi * 880 * pt_arr)
-
-    # Fade out last 1.2s + normalize
+            pa = np.linspace(0, 0.06, pl, endpoint=False)
+            sig[p0 : p0 + pl] += 0.22 * np.exp(-pa * 60) * np.sin(2 * np.pi * 880 * pa)
     fade = int(1.2 * sr)
     sig[-fade:] *= np.linspace(1.0, 0.0, fade)
-    sig = np.clip(sig / (np.max(np.abs(sig)) + 1e-6) * 0.85, -1.0, 1.0)
-    pcm = (sig * 32767).astype(np.int16)
-
+    pcm = (np.clip(sig / (np.max(np.abs(sig)) + 1e-6) * 0.85, -1.0, 1.0) * 32767).astype(np.int16)
     with wave.open(str(out_wav), "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
@@ -445,51 +368,98 @@ def _synth_electronic_beat(out_wav: Path, duration: float = 23.0, drop_time: flo
 
 def render_chart_replay(
     out_mp4: Path,
-    title: str = "MÔ HÌNH CỜ TĂNG (BULLISH FLAG)",
+    symbol: str = "ETHUSDT",
+    interval: str = "1h",
+    theme: str = "tradingview_light",
+    title: str = "",
     bullets: list[str] | None = None,
     width: int = 1080,
     height: int = 1920,
     fps: int = 30,
 ) -> Path:
-    """Render complete 23s 9:16 chart-replay video in @easy.trading_ style."""
+    """Render authentic TradingView-style 9:16 video using real historical Binance OHLCV candles."""
+    candles, meta = _fetch_real_binance_setup(symbol=symbol, interval=interval)
+    if not title:
+        title = f"{meta['symbol']} ({meta['interval'].upper()}) • CỜ TĂNG +{meta['pole_pct']:.1f}%"
     if bullets is None:
         bullets = [
-            "Nhịp tăng dốc tạo cán cờ (100%) kèm lực mua áp đảo.",
-            "Giá tích lũy nhẹ trong kênh song song dốc xuống, khối lượng giảm dần.",
-            "Phá vỡ cạnh trên (RESISTANCE) → mục tiêu bằng 100% chiều cao cán cờ.",
-            "Cắt lỗ đặt dưới đáy gần nhất. Không phải khuyến nghị đầu tư.",
+            f"Dữ liệu thật {meta['symbol']} khung {meta['interval'].upper()} ({meta['date_label']}): cán cờ +{meta['pole_pct']:.1f}%.",
+            "Nhịp tích lũy hẹp trong kênh song song, khối lượng giảm rõ rệt.",
+            f"Phá vỡ cạnh trên tại {meta['entry_price']:,.1f} → mục tiêu {meta['target_price']:,.1f} (R:R ≈ {meta['rr_ratio']:.1f}:1).",
+            "Nội dung minh họa kiến thức, không phải khuyến nghị đầu tư.",
         ]
 
-    candles, meta = _generate_bullish_flag_ohlc()
-    duration = 23.0
+    is_light = theme == "tradingview_light"
+    duration = 24.0
     total_frames = int(duration * fps)
 
-    # World-space high-res dark chart canvas (2400x1800) so 3D perspective & pan/zoom stay razor sharp!
-    W_WORLD, H_WORLD = 2400, 1800
-    all_highs = [c[1] for c in candles] + [meta["target_price"] + 6]
-    all_lows = [c[2] for c in candles] + [meta["stop_price"] - 6]
-    p_min, p_max = min(all_lows), max(all_highs)
+    # High-res TradingView Chart Window (1960 x 1380) so pan/zoom stays ultra-crisp!
+    CW, CH = 1960, 1380
+    PAD_L, PAD_R, PAD_T, PAD_B = 90, 185, 110, 120
+    plot_w = CW - PAD_L - PAD_R
+    plot_h = CH - PAD_T - PAD_B
+
+    all_highs = [c[2] for c in candles] + [meta["target_price"]]
+    all_lows = [c[3] for c in candles] + [meta["stop_price"]]
+    p_range = max(all_highs) - min(all_lows)
+    p_min = min(all_lows) - p_range * 0.14
+    p_max = max(all_highs) + p_range * 0.12
+    v_max = max(c[5] for c in candles) or 1.0
+    n_bars = len(candles)
+    bar_step = plot_w / max(1, n_bars + 2)
+    bar_w = max(5, int(bar_step * 0.62))
 
     def to_xy(idx: float, price: float) -> tuple[int, int]:
-        x = int(200 + idx * 36.0)
-        y = int(H_WORLD - 220 - ((price - p_min) / (p_max - p_min)) * (H_WORLD - 440))
+        x = int(PAD_L + (idx + 1.0) * bar_step)
+        y = int(PAD_T + plot_h - ((price - p_min) / (p_max - p_min)) * plot_h)
         return x, y
 
-    # Pre-render static dark grid background
-    bg_world = np.full((H_WORLD, W_WORLD, 3), (24, 17, 13), dtype=np.uint8)  # BGR #0d1118
-    for gx in range(0, W_WORLD, 110):
-        cv2.line(bg_world, (gx, 0), (gx, H_WORLD), (36, 28, 22), 1)
-    for gy in range(0, H_WORLD, 110):
-        cv2.line(bg_world, (0, gy), (W_WORLD, gy), (36, 28, 22), 1)
+    # Theme palette (exact TradingView Light vs Dark colors in BGR!)
+    bg_col = (255, 255, 255) if is_light else (28, 22, 19)
+    grid_col = (240, 236, 232) if is_light else (46, 38, 32)
+    axis_txt = (90, 85, 80) if is_light else (180, 175, 170)
+    bull_col = (154, 166, 38) if is_light else (154, 166, 38)   # TradingView #26a69a teal-green!
+    bear_col = (80, 83, 239) if is_light else (80, 83, 239)     # TradingView #ef5350 coral-red!
+    line_dark = (35, 30, 25) if is_light else (240, 244, 248)
 
-    # Pre-render trader character stickers for all 4 moods
-    chars = {m: _draw_trader_character(m, size=220) for m in ("thinking", "alert", "explain", "celebrate")}
+    # Pre-render static TradingView chart chrome (grid, price axis, time axis, top toolbar, watermark)
+    base_chart = np.full((CH, CW, 3), bg_col, dtype=np.uint8)
+    # Grid & right price axis ticks
+    for gi in range(7):
+        frac = gi / 6.0
+        gy = int(PAD_T + frac * plot_h)
+        price_val = p_max - frac * (p_max - p_min)
+        cv2.line(base_chart, (PAD_L, gy), (CW - PAD_R, gy), grid_col, 1)
+        cv2.putText(base_chart, f"{price_val:,.2f}", (CW - PAD_R + 14, gy + 7), cv2.FONT_HERSHEY_SIMPLEX, 0.72, axis_txt, 2, cv2.LINE_AA)
+
+    # Vertical grid & real UTC timestamps on bottom axis
+    step_t = max(4, n_bars // 6)
+    for idx in range(0, n_bars, step_t):
+        gx, _ = to_xy(idx, p_min)
+        cv2.line(base_chart, (gx, PAD_T), (gx, CH - PAD_B), grid_col, 1)
+        lbl = datetime.datetime.fromtimestamp(candles[idx][0], datetime.timezone.utc).strftime("%d %b %H:%M")
+        cv2.putText(base_chart, lbl, (gx - 58, CH - PAD_B + 42), cv2.FONT_HERSHEY_SIMPLEX, 0.65, axis_txt, 2, cv2.LINE_AA)
+
+    # Axis borders
+    border_c = (210, 206, 202) if is_light else (65, 58, 52)
+    cv2.line(base_chart, (CW - PAD_R, PAD_T), (CW - PAD_R, CH - PAD_B), border_c, 2)
+    cv2.line(base_chart, (PAD_L, CH - PAD_B), (CW - PAD_R, CH - PAD_B), border_c, 2)
+
+    # Top TradingView Toolbar
+    cv2.line(base_chart, (0, PAD_T - 12), (CW, PAD_T - 12), border_c, 2)
+    cv2.putText(base_chart, f"{meta['symbol']}  |  {meta['interval'].upper()}  |  {meta['exchange']}  |  Replay", (40, 64), cv2.FONT_HERSHEY_DUPLEX, 0.95, line_dark, 2, cv2.LINE_AA)
+    cv2.putText(base_chart, "TradingView Chart Style  •  SecondBrain", (CW - 580, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.72, axis_txt, 2, cv2.LINE_AA)
+
+    # Subtle center watermark
+    wm_ov = base_chart.copy()
+    cv2.putText(wm_ov, f"{meta['symbol']} {meta['interval'].upper()}", (CW // 2 - 280, CH // 2 - 20), cv2.FONT_HERSHEY_DUPLEX, 2.4, (205, 205, 210) if is_light else (52, 48, 44), 4, cv2.LINE_AA)
+    cv2.putText(wm_ov, "SECONDBRAIN RESEARCH", (CW // 2 - 220, CH // 2 + 55), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (210, 210, 215) if is_light else (48, 44, 40), 2, cv2.LINE_AA)
+    base_chart = cv2.addWeighted(wm_ov, 0.45, base_chart, 0.55, 0)
 
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    raw_mp4 = out_mp4.parent / "_chart_replay_raw.mp4"
-    wav_path = out_mp4.parent / "_chart_replay_beat.wav"
-    _synth_electronic_beat(wav_path, duration=duration, drop_time=15.8)
-
+    raw_mp4 = out_mp4.parent / "_tv_replay_raw.mp4"
+    wav_path = out_mp4.parent / "_tv_replay_beat.wav"
+    _synth_electronic_beat(wav_path, duration=duration, drop_time=16.0)
     writer = cv2.VideoWriter(str(raw_mp4), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
 
     pole_p0 = to_xy(*meta["pole_start"])
@@ -503,267 +473,235 @@ def render_chart_replay(
 
     for f_idx in range(total_frames):
         t = f_idx / fps
-        world = bg_world.copy()
-        glow_layer = np.zeros_like(world)
+        chart = base_chart.copy()
 
-        # Determine how many candles are visible (Bar Replay starts at t=15.8s!)
-        if t < 15.8:
-            vis_candles = meta["breakout_idx"]  # frozen right before breakout!
+        # Bar Replay reveals real post-breakout candles at t >= 16.0s!
+        if t < 16.0:
+            vis_candles = meta["breakout_idx"]
         else:
-            replay_p = _ease_in_out((t - 15.8) / 4.2)
-            vis_candles = min(len(candles), meta["breakout_idx"] + int(replay_p * (len(candles) - meta["breakout_idx"])))
+            rp = _ease_in_out((t - 16.0) / 4.2)
+            vis_candles = min(n_bars, meta["breakout_idx"] + int(rp * (n_bars - meta["breakout_idx"])))
 
-        # Draw candlesticks
+        # Draw real Volume histogram at bottom of plot
+        vol_h_max = int(plot_h * 0.16)
+        vol_ov = chart.copy()
         for i in range(vis_candles):
-            o, h, l, c = candles[i]
+            _, o, _, _, c, v = candles[i]
+            x, _ = to_xy(i, p_min)
+            vh = int((v / v_max) * vol_h_max)
+            vcol = bull_col if c >= o else bear_col
+            cv2.rectangle(vol_ov, (x - bar_w // 2, CH - PAD_B - vh), (x + bar_w // 2, CH - PAD_B - 1), vcol, -1)
+        chart = cv2.addWeighted(vol_ov, 0.28, chart, 0.72, 0)
+
+        # Draw real OHLC candlesticks
+        for i in range(vis_candles):
+            _, o, h, l, c, _ = candles[i]
             x, y_o = to_xy(i, o)
             _, y_c = to_xy(i, c)
             _, y_h = to_xy(i, h)
             _, y_l = to_xy(i, l)
-            col = (150, 200, 0) if c >= o else (92, 59, 255)  # BGR emerald / crimson
-            cv2.line(world, (x, y_h), (x, y_l), col, 3, cv2.LINE_AA)
+            col = bull_col if c >= o else bear_col
+            cv2.line(chart, (x, y_h), (x, y_l), col, 2, cv2.LINE_AA)
             y0, y1 = min(y_o, y_c), max(y_o, y_c)
-            if y1 - y0 < 4:
-                y1 = y0 + 4
-            cv2.rectangle(world, (x - 10, y0), (x + 10, y1), col, -1)
+            if y1 - y0 < 3:
+                y1 = y0 + 3
+            cv2.rectangle(chart, (x - bar_w // 2, y0), (x + bar_w // 2, y1), col, -1)
+
+        # Live last-candle price tag on right price axis (authentic TradingView!)
+        last_c = candles[vis_candles - 1]
+        _, ly = to_xy(vis_candles - 1, last_c[4])
+        p_col = bull_col if last_c[4] >= last_c[1] else bear_col
+        cv2.line(chart, (PAD_L, ly), (CW - PAD_R, ly), p_col, 1, cv2.LINE_AA)
+        cv2.rectangle(chart, (CW - PAD_R, ly - 18), (CW - 8, ly + 18), p_col, -1)
+        cv2.putText(chart, f"{last_c[4]:,.2f}", (CW - PAD_R + 10, ly + 7), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (255, 255, 255), 2, cv2.LINE_AA)
+
+        # Live OHLC status strip top-left
+        ohlc_txt = f"O {last_c[1]:,.2f}   H {last_c[2]:,.2f}   L {last_c[3]:,.2f}   C {last_c[4]:,.2f}"
+        cv2.putText(chart, ohlc_txt, (PAD_L + 10, PAD_T + 30), cv2.FONT_HERSHEY_SIMPLEX, 0.68, p_col, 2, cv2.LINE_AA)
 
         cursor_pos: tuple[int, int] | None = None
 
-        # Phase 1 (0.4 - 2.6s): Trace Flagpole dashed line
+        # Phase 1 (0.4 - 2.4s): Trace real flagpole
         if t >= 0.4:
             p = _ease_in_out((t - 0.4) / 1.8)
-            cx, cy = _draw_dashed_line(world, pole_p0, pole_p1, (245, 248, 255), thickness=5, progress=p)
+            cx, cy = _draw_dashed_line(chart, pole_p0, pole_p1, line_dark, thickness=4, progress=p)
             if t < 2.2:
                 cursor_pos = (cx, cy)
 
-        # Phase 2 (2.2 - 5.2s): Trace zig-zag inside flag + particles at swings
+        # Phase 2 (2.2 - 5.2s): Trace zig-zag flag swings
         if t >= 2.2:
             total_s = len(swings_xy) - 1
             sp = _ease_in_out((t - 2.2) / 2.8) * total_s
             for si in range(total_s):
                 if sp >= si:
                     seg_p = min(1.0, sp - si)
-                    cx, cy = _draw_dashed_line(world, swings_xy[si], swings_xy[si + 1], (240, 244, 255), thickness=4, progress=seg_p)
+                    cx, cy = _draw_dashed_line(chart, swings_xy[si], swings_xy[si + 1], line_dark, thickness=4, progress=seg_p)
                     if seg_p < 1.0:
                         cursor_pos = (cx, cy)
-                    elif t - (2.2 + ((si + 1) / total_s) * 2.8) < 0.7:
-                        _draw_particles(world, swings_xy[si + 1][0], swings_xy[si + 1][1], t - (2.2 + ((si + 1) / total_s) * 2.8), seed=20 + si)
+                    elif t - (2.2 + ((si + 1) / total_s) * 2.8) < 0.65:
+                        _draw_particles(chart, swings_xy[si + 1][0], swings_xy[si + 1][1], t - (2.2 + ((si + 1) / total_s) * 2.8), seed=30 + si)
 
-        # Phase 3 (4.8 - 6.8s): Neon Resistance & Support lines + purple channel fill
+        # Phase 3 (4.8 - 6.8s): Flag Resistance & Support channel + warm beige/gold fill (TradingView viral style!)
         if t >= 4.8:
             rp = _ease_in_out((t - 4.8) / 1.1)
             poly = np.array([res_p0, res_p1, sup_p1, sup_p0], dtype=np.int32)
-            overlay = world.copy()
-            cv2.fillPoly(overlay, [poly], (115, 22, 128))
-            world = cv2.addWeighted(overlay, 0.34 * rp, world, 1.0 - 0.34 * rp, 0)
+            ov = chart.copy()
+            cv2.fillPoly(ov, [poly], (170, 215, 245) if is_light else (115, 22, 128))
+            chart = cv2.addWeighted(ov, 0.45 * rp, chart, 1.0 - 0.45 * rp, 0)
+            rx, ry = int(res_p0[0] + (res_p1[0] - res_p0[0]) * rp), int(res_p0[1] + (res_p1[1] - res_p0[1]) * rp)
+            sx, sy = int(sup_p0[0] + (sup_p1[0] - sup_p0[0]) * rp), int(sup_p0[1] + (sup_p1[1] - sup_p0[1]) * rp)
+            cv2.line(chart, res_p0, (rx, ry), (35, 35, 190) if is_light else (62, 255, 168), 5, cv2.LINE_AA)
+            cv2.line(chart, sup_p0, (sx, sy), (35, 35, 190) if is_light else (0, 230, 255), 5, cv2.LINE_AA)
+            if rp > 0.55:
+                cv2.putText(chart, "Resistance Line", (res_p0[0] + 40, res_p0[1] - 18), cv2.FONT_HERSHEY_DUPLEX, 0.85, (35, 35, 190) if is_light else (180, 255, 200), 2, cv2.LINE_AA)
+                cv2.putText(chart, "Support Line", (sup_p0[0] + 20, sup_p0[1] + 38), cv2.FONT_HERSHEY_DUPLEX, 0.85, (35, 35, 190) if is_light else (180, 245, 255), 2, cv2.LINE_AA)
 
-            rx = int(res_p0[0] + (res_p1[0] - res_p0[0]) * rp)
-            ry = int(res_p0[1] + (res_p1[1] - res_p0[1]) * rp)
-            sx = int(sup_p0[0] + (sup_p1[0] - sup_p0[0]) * rp)
-            sy = int(sup_p0[1] + (sup_p1[1] - sup_p0[1]) * rp)
-            cv2.line(world, res_p0, (rx, ry), (62, 255, 168), 6, cv2.LINE_AA)
-            cv2.line(glow_layer, res_p0, (rx, ry), (62, 255, 168), 10, cv2.LINE_AA)
-            cv2.line(world, sup_p0, (sx, sy), (0, 230, 255), 6, cv2.LINE_AA)
-            cv2.line(glow_layer, sup_p0, (sx, sy), (0, 230, 255), 10, cv2.LINE_AA)
-            if rp > 0.5:
-                cv2.putText(world, "RESISTANCE LINE", (res_p0[0] + 150, res_p0[1] - 24), cv2.FONT_HERSHEY_DUPLEX, 1.05, (230, 255, 240), 2, cv2.LINE_AA)
-                cv2.putText(world, "SUPPORT LINE", (sup_p0[0] + 120, sup_p0[1] + 54), cv2.FONT_HERSHEY_DUPLEX, 1.05, (180, 245, 255), 2, cv2.LINE_AA)
-
-        # Phase 4 (6.4 - 9.4s): Neon ENTRY LONG ring & badge + STOP-LOSS
+        # Phase 4 (6.4 - 11.8s): TradingView Long Position Tool + 100% Target Projection!
         if t >= 6.4:
-            ep = _ease_out_back((t - 6.4) / 0.65)
-            rad = int(34 * min(1.15, ep))
-            cv2.circle(world, entry_xy, rad, (220, 40, 255), 6, cv2.LINE_AA)
-            cv2.circle(glow_layer, entry_xy, rad, (220, 40, 255), 10, cv2.LINE_AA)
-            cv2.circle(world, entry_xy, max(6, int(11 * min(1.0, ep))), (255, 100, 255), -1, cv2.LINE_AA)
-            bx0, by0 = entry_xy[0] + 46, entry_xy[1] - 32
-            bx1, by1 = bx0 + int(275 * min(1.0, ep)), by0 + 64
-            cv2.rectangle(world, (bx0, by0), (bx1, by1), (26, 14, 38), -1)
-            cv2.rectangle(world, (bx0, by0), (bx1, by1), (220, 40, 255), 5, cv2.LINE_AA)
-            cv2.rectangle(glow_layer, (bx0, by0), (bx1, by1), (220, 40, 255), 9, cv2.LINE_AA)
+            ep = _ease_out_back((t - 6.4) / 0.6)
+            cv2.circle(chart, entry_xy, int(18 * min(1.15, ep)), (45, 28, 175), -1, cv2.LINE_AA)
+            cv2.circle(chart, entry_xy, int(24 * min(1.15, ep)), (255, 255, 255), 3, cv2.LINE_AA)
+            bx0, by0 = entry_xy[0] + 30, entry_xy[1] - 24
+            bx1, by1 = bx0 + int(235 * min(1.0, ep)), by0 + 48
+            cv2.rectangle(chart, (bx0, by0), (bx1, by1), (45, 28, 175), -1)
             if ep > 0.6:
-                cv2.putText(world, "ENTRY LONG", (bx0 + 22, by0 + 44), cv2.FONT_HERSHEY_DUPLEX, 1.08, (255, 255, 255), 3, cv2.LINE_AA)
-            _draw_particles(world, entry_xy[0], entry_xy[1], t - 6.4, seed=77)
+                cv2.putText(chart, "ENTRY LONG", (bx0 + 18, by0 + 34), cv2.FONT_HERSHEY_DUPLEX, 0.88, (255, 255, 255), 2, cv2.LINE_AA)
+            _draw_particles(chart, entry_xy[0], entry_xy[1], t - 6.4, seed=77)
 
-        if t >= 7.6:
-            sp_line = _ease_in_out((t - 7.6) / 0.7)
-            sl_end_x = int(stop_xy[0] + 340 * sp_line)
-            cv2.line(world, (stop_xy[0] - 40, stop_xy[1]), (sl_end_x, stop_xy[1]), (70, 70, 255), 5, cv2.LINE_AA)
-            cv2.line(glow_layer, (stop_xy[0] - 40, stop_xy[1]), (sl_end_x, stop_xy[1]), (70, 70, 255), 9, cv2.LINE_AA)
-            cv2.putText(world, "STOP-LOSS", (stop_xy[0] + 70, stop_xy[1] + 48), cv2.FONT_HERSHEY_DUPLEX, 1.0, (230, 230, 255), 2, cv2.LINE_AA)
+        if t >= 8.0:
+            zp = _ease_in_out((t - 8.0) / 1.2)
+            box_r = int(entry_xy[0] + (target_xy[0] + 90 - entry_xy[0]) * zp)
+            ov = chart.copy()
+            # Authentic TradingView Long Position translucent green target + red stop-loss zones!
+            cv2.rectangle(ov, (entry_xy[0], target_xy[1]), (box_r, entry_xy[1]), (165, 215, 130), -1)
+            cv2.rectangle(ov, (entry_xy[0], entry_xy[1]), (box_r, stop_xy[1]), (160, 155, 245), -1)
+            chart = cv2.addWeighted(ov, 0.34, chart, 0.66, 0)
+            cv2.line(chart, (entry_xy[0], target_xy[1]), (box_r, target_xy[1]), (100, 165, 30), 4, cv2.LINE_AA)
+            cv2.line(chart, (entry_xy[0], stop_xy[1]), (box_r, stop_xy[1]), (70, 70, 225), 4, cv2.LINE_AA)
+            if zp > 0.55:
+                cv2.putText(chart, f"TARGET ({meta['target_price']:,.1f})", (entry_xy[0] + 18, target_xy[1] - 14), cv2.FONT_HERSHEY_DUPLEX, 0.82, (80, 140, 20), 2, cv2.LINE_AA)
+                cv2.putText(chart, f"STOP-LOSS ({meta['stop_price']:,.1f})", (entry_xy[0] + 18, stop_xy[1] + 34), cv2.FONT_HERSHEY_DUPLEX, 0.82, (60, 60, 210), 2, cv2.LINE_AA)
+            # Measured distance vertical arrow
+            mx = entry_xy[0] - 26
+            cv2.arrowedLine(chart, (mx, entry_xy[1]), (mx, target_xy[1]), (210, 95, 35), 4, cv2.LINE_AA, tipLength=0.05)
+            cv2.putText(chart, f"R:R {meta['rr_ratio']:.1f}", (mx - 125, (entry_xy[1] + target_xy[1]) // 2), cv2.FONT_HERSHEY_DUPLEX, 0.78, (210, 95, 35), 2, cv2.LINE_AA)
+            # Projected breakout dashed arrow
+            cx, cy = _draw_dashed_line(chart, entry_xy, target_xy, (90, 90, 95) if is_light else (235, 240, 245), thickness=4, progress=zp)
+            if t < 9.5:
+                cursor_pos = (cx, cy)
 
-        # Phase 5 (8.6 - 11.8s): 100% Flagpole measurement arrow -> snaps to Breakout -> TARGET line!
-        if t >= 8.6:
-            pole_h_px = pole_p0[1] - pole_p1[1]
-            if t < 10.0:
-                mp = _ease_in_out((t - 8.6) / 1.0)
-                mx = pole_p0[0] - 45
-                my_bot = pole_p0[1]
-                my_top = int(my_bot - pole_h_px * mp)
-                cv2.arrowedLine(world, (mx, my_bot), (mx, my_top), (255, 190, 40), 5, cv2.LINE_AA, tipLength=0.06)
-                cv2.arrowedLine(glow_layer, (mx, my_bot), (mx, my_top), (255, 190, 40), 8, cv2.LINE_AA, tipLength=0.06)
-                cv2.putText(world, "100%", (mx - 105, (my_bot + my_top) // 2), cv2.FONT_HERSHEY_DUPLEX, 1.05, (255, 225, 130), 2, cv2.LINE_AA)
-                cursor_pos = (mx, my_top)
-            else:
-                # Slide measurement bar cleanly to breakout point!
-                slide = _ease_in_out((t - 10.0) / 0.9)
-                mx = int((pole_p0[0] - 45) + (entry_xy[0] - 110 - (pole_p0[0] - 45)) * slide)
-                my_bot = int(pole_p0[1] + (entry_xy[1] - pole_p0[1]) * slide)
-                my_top = my_bot - pole_h_px
-                cv2.arrowedLine(world, (mx, my_bot), (mx, my_top), (255, 190, 40), 5, cv2.LINE_AA, tipLength=0.05)
-                cv2.arrowedLine(glow_layer, (mx, my_bot), (mx, my_top), (255, 190, 40), 8, cv2.LINE_AA, tipLength=0.05)
-                cv2.putText(world, "100%", (mx - 105, (my_bot + my_top) // 2), cv2.FONT_HERSHEY_DUPLEX, 1.05, (255, 225, 130), 2, cv2.LINE_AA)
-                if slide > 0.7:
-                    tp = _ease_in_out((t - 10.7) / 0.9)
-                    tx_end = int(mx + (target_xy[0] + 220 - mx) * tp)
-                    cv2.line(world, (mx, target_xy[1]), (tx_end, target_xy[1]), (255, 190, 40), 6, cv2.LINE_AA)
-                    cv2.line(glow_layer, (mx, target_xy[1]), (tx_end, target_xy[1]), (255, 190, 40), 10, cv2.LINE_AA)
-                    cv2.putText(world, "TARGET", (target_xy[0] - 75, target_xy[1] - 24), cv2.FONT_HERSHEY_DUPLEX, 1.25, (255, 240, 200), 3, cv2.LINE_AA)
-                    # Projected dashed path from Entry -> Target
-                    cx, cy = _draw_dashed_line(world, entry_xy, target_xy, (255, 255, 255), thickness=5, progress=tp)
-                    if t < 11.7:
-                        cursor_pos = (cx, cy)
-
-        # Long Position green/red zones during Bar Replay
-        if t >= 15.8:
-            zp = min(1.0, (t - 15.8) / 0.6)
-            ov = world.copy()
-            cv2.rectangle(ov, (entry_xy[0], target_xy[1]), (target_xy[0] + 120, entry_xy[1]), (90, 180, 20), -1)
-            cv2.rectangle(ov, (entry_xy[0], entry_xy[1]), (target_xy[0] + 120, stop_xy[1]), (60, 40, 210), -1)
-            world = cv2.addWeighted(ov, 0.16 * zp, world, 1.0 - 0.16 * zp, 0)
-
-        # Celebration burst when candles smash TARGET (~t=19.6s)
-        if t >= 19.6:
-            _draw_particles(world, target_xy[0], target_xy[1], t - 19.6, seed=99)
-            _draw_particles(world, target_xy[0] - 80, target_xy[1] + 20, t - 19.75, seed=101)
-            _draw_particles(world, target_xy[0] + 80, target_xy[1] + 20, t - 19.9, seed=103)
+        # Target hit particles (~t=20.0s)
+        if t >= 20.0:
+            _draw_particles(chart, target_xy[0], target_xy[1], t - 20.0, seed=99)
+            _draw_particles(chart, target_xy[0] - 70, target_xy[1] + 15, t - 20.15, seed=101)
 
         if cursor_pos:
-            _draw_cursor(world, cursor_pos[0], cursor_pos[1])
+            _draw_cursor(chart, cursor_pos[0], cursor_pos[1])
 
-        # Apply neon bloom glow
-        world = _apply_neon_glow(world, glow_layer, strength=0.85)
-
-        # --- Dynamic 3D Perspective Camera (pan + zoom + subtle tilt!) ---
+        # --- Smooth Camera Pan/Zoom over the crisp TradingView Window ---
         if t < 2.4:
-            cam_x, cam_y, zoom, tilt = 690, 1180, 1.35, 0.045
+            cam_x, cam_y, zoom = pole_p0[0] + 140, (pole_p0[1] + pole_p1[1]) // 2, 1.18
         elif t < 6.4:
             p = _ease_in_out((t - 2.4) / 3.2)
-            cam_x = 690 + (1160 - 690) * p
-            cam_y = 1180 + (1030 - 1180) * p
-            zoom = 1.35 - 0.15 * p
-            tilt = 0.045 - 0.01 * p
-        elif t < 9.6:
-            p = _ease_in_out((t - 6.4) / 2.0)
-            cam_x = 1160 + (1520 - 1160) * p
-            cam_y = 1030 + (1010 - 1030) * p
-            zoom = 1.20 + 0.18 * p
-            tilt = 0.035 + 0.02 * p
-        elif t < 15.8:
-            p = _ease_in_out((t - 9.6) / 2.2)
-            cam_x = 1520 + (1420 - 1520) * p
-            cam_y = 1010 + (820 - 1010) * p
-            zoom = 1.38 - 0.42 * p  # pull back to show full target height
-            tilt = 0.055 - 0.025 * p
+            cam_x = (pole_p0[0] + 140) + ((res_p0[0] + res_p1[0]) // 2 - (pole_p0[0] + 140)) * p
+            cam_y = ((pole_p0[1] + pole_p1[1]) // 2) + ((res_p0[1] + sup_p1[1]) // 2 - (pole_p0[1] + pole_p1[1]) // 2) * p
+            zoom = 1.18 - 0.12 * p
+        elif t < 16.0:
+            p = _ease_in_out((t - 6.4) / 2.6)
+            tx = (entry_xy[0] + target_xy[0]) // 2 + 40
+            ty = (target_xy[1] + stop_xy[1]) // 2
+            cam_x = ((res_p0[0] + res_p1[0]) // 2) + (tx - (res_p0[0] + res_p1[0]) // 2) * p
+            cam_y = ((res_p0[1] + sup_p1[1]) // 2) + (ty - (res_p0[1] + sup_p1[1]) // 2) * p
+            zoom = 1.06 - 0.14 * p
         else:
-            p = _ease_in_out((t - 15.8) / 4.2)
-            cam_x = 1420 + (1860 - 1420) * p
-            cam_y = 820 + (520 - 820) * p
-            zoom = 0.96 + 0.34 * p  # zoom straight into TARGET hit!
-            tilt = 0.03 + 0.03 * math.sin(p * math.pi)
+            p = _ease_in_out((t - 16.0) / 4.2)
+            tx = (entry_xy[0] + target_xy[0]) // 2 + 40
+            ty = (target_xy[1] + stop_xy[1]) // 2
+            cam_x = tx + (target_xy[0] - 40 - tx) * p
+            cam_y = ty + (target_xy[1] + 90 - ty) * p
+            zoom = 0.92 + 0.16 * p
 
-        # Perspective warp from world -> 1080x1920 frame
-        half_w = (width / 2.0) / zoom
-        half_h = (height / 2.0) / zoom
-        src_pts = np.float32([
-            [cam_x - half_w * (1 - tilt), cam_y - half_h * (1 + tilt * 0.6)],
-            [cam_x + half_w * (1 + tilt), cam_y - half_h * (1 - tilt * 0.6)],
-            [cam_x + half_w * (1 - tilt * 0.4), cam_y + half_h * (1 + tilt * 0.4)],
-            [cam_x - half_w * (1 + tilt * 0.4), cam_y + half_h * (1 - tilt * 0.4)],
+        # Crop/zoom TradingView chart neatly into a floating rounded card inside the 1080x1920 vertical canvas!
+        card_w, card_h = 1004, 1280
+        half_w, half_h = (card_w / 2.0) / zoom, (card_h / 2.0) / zoom
+        cam_x = max(half_w, min(CW - half_w, cam_x))
+        cam_y = max(half_h, min(CH - half_h, cam_y))
+        src = np.float32([
+            [cam_x - half_w, cam_y - half_h],
+            [cam_x + half_w, cam_y - half_h],
+            [cam_x + half_w, cam_y + half_h],
+            [cam_x - half_w, cam_y + half_h],
         ])
-        dst_pts = np.float32([[0, 0], [width, 0], [width, height], [0, height]])
-        M = cv2.getPerspectiveTransform(src_pts, dst_pts)
-        frame = cv2.warpPerspective(world, M, (width, height), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(24, 17, 13))
+        dst = np.float32([[0, 0], [card_w, 0], [card_w, card_h], [0, card_h]])
+        crop = cv2.warpPerspective(chart, cv2.getPerspectiveTransform(src, dst), (card_w, card_h), flags=cv2.INTER_LANCZOS4)
 
-        # Chromatic aberration punch during fast pans & breakout drop!
-        ca_shift = 4 if (15.8 <= t <= 17.5 or 6.3 <= t <= 7.1) else 2
-        frame = _apply_chromatic_aberration(frame, shift=ca_shift)
-
-        # Composite RGBA UI overlays (Top Banner + Trader Character Reaction + Mid-Video Knowledge Card)
-        pil_frame = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)).convert("RGBA")
+        # Build vertical 1080x1920 frame (soft light gray studio canvas for TradingView Light, dark slate for Dark)
+        outer_bg = (229, 231, 235) if is_light else (15, 23, 42)
+        pil_frame = Image.new("RGBA", (width, height), (*outer_bg, 255))
         draw = ImageDraw.Draw(pil_frame)
 
-        # Top minimalist title pill
-        draw.rounded_rectangle((64, 96, width - 64, 184), radius=22, fill=(15, 23, 42, 210), outline=(56, 189, 248, 220), width=3)
-        draw.text((100, 121), title, fill=(248, 250, 252, 255), font=_font(34, True))
+        # Elevated rounded chart window with soft drop shadow
+        cx0, cy0 = (width - card_w) // 2, 226
+        draw.rounded_rectangle((cx0 + 10, cy0 + 14, cx0 + card_w + 10, cy0 + card_h + 14), radius=30, fill=(15, 23, 42, 48))
+        crop_pil = Image.fromarray(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)).convert("RGBA")
+        mask = Image.new("L", (card_w, card_h), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, card_w, card_h), radius=28, fill=255)
+        pil_frame.paste(crop_pil, (cx0, cy0), mask)
+        draw.rounded_rectangle((cx0, cy0, cx0 + card_w, cy0 + card_h), radius=28, outline=(203, 213, 225, 255) if is_light else (51, 65, 85, 255), width=3)
 
-        # Expressive Trader Character Reaction Pop-up (bottom-left with bounce + mood caption!)
+        # Top crisp title bar
+        draw.rounded_rectangle((38, 84, width - 38, 192), radius=24, fill=(15, 23, 42, 245), outline=(37, 99, 235, 255), width=3)
+        draw.text((70, 102), f"BIỂU ĐỒ THẬT {meta['exchange']} • {meta['date_label']}", fill=(56, 189, 248, 255), font=_font(20, True))
+        draw.text((70, 134), title, fill=(255, 255, 255, 255), font=_font(33, True))
+
+        # Expressive Trader Character Reaction (bottom)
         if t < 6.4:
-            mood, react_txt, react_col = "thinking", "Nhận diện mẫu hình...", (56, 189, 248, 255)
+            mood, react_txt, react_col = "thinking", "Dò cấu trúc nến thật...", (14, 165, 233, 255)
         elif t < 11.8:
-            mood, react_txt, react_col = "alert", "Điểm vào + Mục tiêu 100%!", (236, 72, 153, 255)
-        elif t < 15.8:
-            mood, react_txt, react_col = "explain", "Quy tắc từ SecondBrain", (168, 85, 247, 255)
-        elif t < 19.5:
-            mood, react_txt, react_col = "alert", "Phá vỡ! Nến đang chạy...", (250, 204, 21, 255)
+            mood, react_txt, react_col = "alert", f"Entry {meta['entry_price']:,.1f} | R:R {meta['rr_ratio']:.1f}:1", (236, 72, 153, 255)
+        elif t < 16.0:
+            mood, react_txt, react_col = "explain", "Quy tắc từ SecondBrain", (124, 58, 237, 255)
+        elif t < 20.0:
+            mood, react_txt, react_col = "alert", "Bar Replay: Phá vỡ thật!", (245, 158, 11, 255)
         else:
-            mood, react_txt, react_col = "celebrate", "CHẠM TARGET 100%!", (34, 197, 94, 255)
+            mood, react_txt, react_col = "celebrate", f"CHẠM TARGET {meta['target_price']:,.1f}!", (22, 163, 74, 255)
 
-        char_im = _draw_trader_character(mood, size=210, bounce=(t * 1.4) % 1.0)
-        pil_frame.alpha_composite(char_im, (46, height - 340))
-        # Reaction speech pill next to character
-        draw.rounded_rectangle((264, height - 275, width - 64, height - 195), radius=24, fill=(15, 23, 42, 228), outline=react_col, width=4)
-        draw.text((296, height - 252), react_txt, fill=(255, 255, 255, 255), font=_font(31, True))
+        char_im = _draw_trader_character(mood, size=200, bounce=(t * 1.4) % 1.0)
+        pil_frame.alpha_composite(char_im, (42, height - 355))
+        draw.rounded_rectangle((256, height - 295, width - 42, height - 210), radius=24, fill=(15, 23, 42, 242), outline=react_col, width=4)
+        draw.text((286, height - 270), react_txt, fill=(255, 255, 255, 255), font=_font(31, True))
+        draw.text((258, height - 188), "Ghi chú đầy đủ tại cxtungai.github.io/SecondBrain", fill=(71, 85, 105, 255) if is_light else (148, 163, 184, 255), font=_font(23, True))
 
-        # Mid-video SecondBrain Knowledge Card (11.8s -> 15.6s, swings in right before bass drop!)
-        if 11.8 <= t <= 15.6:
-            card_w, card_h = 840, 1020
-            card_prog = (t - 12.1) / 3.1
-            card_im = _draw_knowledge_card(card_w, card_h, card_prog, "BULLISH FLAG • CỜ TĂNG", bullets)
+        # Mid-video SecondBrain Knowledge Card (11.8s -> 15.8s)
+        if 11.8 <= t <= 15.8:
+            kw, kh = 860, 1020
+            card_im = _draw_knowledge_card(
+                kw,
+                kh,
+                (t - 12.1) / 3.3,
+                "MÔ HÌNH CỜ TĂNG • BULLISH FLAG",
+                f"SECONDBRAIN • DỮ LIỆU THẬT {meta['symbol']} {meta['interval'].upper()}",
+                bullets,
+            )
             if t < 12.25:
-                scale = _ease_out_back((t - 11.8) / 0.45)
-                x_off = int((1.0 - min(1.0, scale)) * -320)
-            elif t > 15.2:
-                out_p = _ease_in_out((t - 15.2) / 0.4)
-                scale = max(0.2, 1.0 - 0.6 * out_p)
-                x_off = int(out_p * 750)
+                sc = _ease_out_back((t - 11.8) / 0.45)
+                x_off = int((1.0 - min(1.0, sc)) * -320)
+            elif t > 15.4:
+                op = _ease_in_out((t - 15.4) / 0.4)
+                sc = max(0.2, 1.0 - 0.6 * op)
+                x_off = int(op * 750)
             else:
-                scale = 1.0
-                x_off = 0
-            nw, nh = max(40, int(card_w * scale)), max(40, int(card_h * scale))
-            card_rs = card_im.resize((nw, nh), Image.LANCZOS)
-            # Dim background slightly while card is open
-            dim = Image.new("RGBA", (width, height), (6, 10, 18, 120))
+                sc, x_off = 1.0, 0
+            nw, nh = max(40, int(kw * sc)), max(40, int(kh * sc))
+            dim = Image.new("RGBA", (width, height), (15, 23, 42, 115))
             pil_frame = Image.alpha_composite(pil_frame, dim)
-            pil_frame.alpha_composite(card_rs, ((width - nw) // 2 + x_off, (height - nh) // 2 - 40))
+            pil_frame.alpha_composite(card_im.resize((nw, nh), Image.LANCZOS), ((width - nw) // 2 + x_off, (height - nh) // 2 - 40))
 
-        out_bgr = cv2.cvtColor(np.array(pil_frame.convert("RGB")), cv2.COLOR_RGB2BGR)
-        writer.write(out_bgr)
+        writer.write(cv2.cvtColor(np.array(pil_frame.convert("RGB")), cv2.COLOR_RGB2BGR))
 
     writer.release()
-
-    # Mux with beat audio + H.264 high-quality encoding
     subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(raw_mp4),
-            "-i",
-            str(wav_path),
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-crf",
-            "18",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-shortest",
-            str(out_mp4),
-        ],
+        ["ffmpeg", "-y", "-i", str(raw_mp4), "-i", str(wav_path), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-shortest", str(out_mp4)],
         check=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -774,9 +712,12 @@ def render_chart_replay(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Render @easy.trading_-style 9:16 chart replay video.")
+    parser = argparse.ArgumentParser(description="Render authentic TradingView-style 9:16 chart replay video from real OHLCV candles.")
     parser.add_argument("--out", required=True, help="Output MP4 path")
-    parser.add_argument("--title", default="MÔ HÌNH CỜ TĂNG (BULLISH FLAG)", help="Top banner title")
+    parser.add_argument("--symbol", default="ETHUSDT", help="Binance symbol (e.g. ETHUSDT, SOLUSDT, BTCUSDT)")
+    parser.add_argument("--interval", default="1h", help="Timeframe (15m, 1h, 4h)")
+    parser.add_argument("--theme", choices=["tradingview_light", "dark_neon"], default="tradingview_light")
+    parser.add_argument("--title", default="", help="Optional custom title")
     parser.add_argument("--knowledge", default="", help="Optional /tmp/cs_knowledge.json from read_secondbrain.py")
     parser.add_argument("--fps", type=int, default=30)
     args = parser.parse_args()
@@ -789,8 +730,16 @@ def main() -> int:
         if blocks:
             bullets = [f"{b.get('id', '')}: {b.get('claim', '')}" for b in blocks[:4]]
 
-    out_path = render_chart_replay(Path(args.out).expanduser().resolve(), title=args.title, bullets=bullets, fps=args.fps)
-    print(f"OK rendered chart_replay -> {out_path}")
+    out_path = render_chart_replay(
+        Path(args.out).expanduser().resolve(),
+        symbol=args.symbol,
+        interval=args.interval,
+        theme=args.theme,
+        title=args.title,
+        bullets=bullets,
+        fps=args.fps,
+    )
+    print(f"OK rendered real TradingView chart_replay ({args.symbol} {args.interval}, {args.theme}) -> {out_path}")
     return 0
 
 
