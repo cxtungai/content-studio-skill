@@ -53,6 +53,12 @@ python3 skills/content-studio/scripts/render_video.py \
 
 - `--image-mode auto`: Tự chọn theo thứ tự `custom` → `grok` (`XAI_API_KEY`, mặc định) → `openai` (`OPENAI_API_KEY`) → `svg` (0đ).
 - Nếu dùng OpenAI cho video dài 16:9 muốn giảm 50% chi phí mà giữ full nét `1536×1024`, dùng `--batch`.
+- **Chế độ Chart Replay không giọng AI (phong cách `@easy.trading_`, an toàn trước đợt quét AI voice của YouTube):**
+  ```bash
+  python3 skills/content-studio/scripts/chart_replay.py \
+    --knowledge /tmp/cs_knowledge.json \
+    --out ./output/chart_replay_9x16.mp4
+  ```
 
 ## 4. Gửi duyệt & Auto-Post đa nền tảng (Bắt buộc có xác nhận người dùng)
 
