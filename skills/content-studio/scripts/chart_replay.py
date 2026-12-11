@@ -1037,45 +1037,70 @@ def render_chart_replay(
         if cursor_pos:
             _draw_cursor(chart, cursor_pos[0], cursor_pos[1])
 
-        # Smooth Pan/Zoom Camera over the genuine TradingView canvas
-        if t < 2.4:
-            cam_x, cam_y, zoom = pole_p0[0] + 160, (pole_p0[1] + pole_p1[1]) // 2, 1.15
-        elif t < 6.4:
-            p = _ease_in_out((t - 2.4) / 3.2)
-            cam_x = (pole_p0[0] + 160) + ((res_p0[0] + res_p1[0]) // 2 - (pole_p0[0] + 160)) * p
-            cam_y = ((pole_p0[1] + pole_p1[1]) // 2) + ((res_p0[1] + sup_p1[1]) // 2 - (pole_p0[1] + pole_p1[1]) // 2) * p
-            zoom = 1.15 - 0.12 * p
-        elif t < 16.0:
-            p = _ease_in_out((t - 6.4) / 2.6)
-            tx, ty = (entry_xy[0] + target_xy[0]) // 2 + 50, (target_xy[1] + stop_xy[1]) // 2
-            cam_x = ((res_p0[0] + res_p1[0]) // 2) + (tx - (res_p0[0] + res_p1[0]) // 2) * p
-            cam_y = ((res_p0[1] + sup_p1[1]) // 2) + (ty - (res_p0[1] + sup_p1[1]) // 2) * p
-            zoom = 1.03 - 0.14 * p
-        else:
-            p = _ease_in_out((t - 16.0) / 4.2)
-            tx, ty = (entry_xy[0] + target_xy[0]) // 2 + 50, (target_xy[1] + stop_xy[1]) // 2
-            cam_x = tx + (target_xy[0] - 20 - tx) * p
-            cam_y = ty + (target_xy[1] + 90 - ty) * p
-            zoom = 0.89 + 0.14 * p
+        # Smooth Camera:
+        # 1) During drawing (t < 6.4s): track the active drawing tip so every stroke stays 100% inside the frame.
+        # 2) After drawing finishes (t >= 6.4s): smoothly zoom OUT to show 100% full overview of the entire chart
+        #    (Flagpole -> Full Channel -> Entry/SL/Target -> Bar Replay) with zero left/right cropping!
+        max_card_w, max_card_h = 1012, 1260
+        full_card_w = max_card_w
+        full_card_h = int(round(full_card_w * CH / CW))  # ~713px for 1960x1380 -> shows 100% of chart!
 
-        card_w, card_h = 1004, 1280
-        half_w, half_h = (card_w / 2.0) / zoom, (card_h / 2.0) / zoom
+        # Compute live drawing target point so the active stroke is always centered in view
+        if cursor_pos is not None:
+            active_x, active_y = float(cursor_pos[0]), float(cursor_pos[1])
+        elif t < 6.4:
+            active_x = float((res_p0[0] + res_p1[0]) * 0.5)
+            active_y = float((res_p0[1] + sup_p1[1]) * 0.5)
+        else:
+            active_x, active_y = CW * 0.5, CH * 0.5
+
+        if t < 6.0:
+            # Smoothly follow active drawing stroke (zoomed in, portrait card)
+            zoom_out_p = 0.0
+            cam_x = max(560.0, min(CW - 560.0, active_x))
+            cam_y = max(520.0, min(CH - 520.0, active_y))
+        elif t < 7.6:
+            # Smooth zoom-out from active drawing region to 100% full chart overview!
+            zoom_out_p = _ease_in_out((t - 6.0) / 1.6)
+            sx = max(560.0, min(CW - 560.0, float((res_p0[0] + res_p1[0]) * 0.5)))
+            sy = max(520.0, min(CH - 520.0, float((res_p0[1] + sup_p1[1]) * 0.5)))
+            cam_x = sx + (CW * 0.5 - sx) * zoom_out_p
+            cam_y = sy + (CH * 0.5 - sy) * zoom_out_p
+        else:
+            # Full chart overview: 100% of flagpole, channel, Entry/SL/Target & Bar Replay visible!
+            zoom_out_p = 1.0
+            cam_x, cam_y = CW * 0.5, CH * 0.5
+
+        # Interpolate viewport card height & source crop window cleanly from zoomed-in -> 100% full chart
+        card_w = max_card_w
+        card_h = int(round(max_card_h + (full_card_h - max_card_h) * zoom_out_p))
+        src_w = 1040.0 + (CW - 1040.0) * zoom_out_p
+        src_h = min(float(CH), src_w * (card_h / card_w))
+        half_w, half_h = src_w * 0.5, src_h * 0.5
         cam_x = max(half_w, min(CW - half_w, cam_x))
         cam_y = max(half_h, min(CH - half_h, cam_y))
-        src = np.float32([[cam_x - half_w, cam_y - half_h], [cam_x + half_w, cam_y - half_h], [cam_x + half_w, cam_y + half_h], [cam_x - half_w, cam_y + half_h]])
+        src = np.float32([
+            [cam_x - half_w, cam_y - half_h],
+            [cam_x + half_w, cam_y - half_h],
+            [cam_x + half_w, cam_y + half_h],
+            [cam_x - half_w, cam_y + half_h],
+        ])
         dst = np.float32([[0, 0], [card_w, 0], [card_w, card_h], [0, card_h]])
         crop = cv2.warpPerspective(chart, cv2.getPerspectiveTransform(src, dst), (card_w, card_h), flags=cv2.INTER_LANCZOS4)
 
         outer_bg = (229, 231, 235) if is_light else (15, 23, 42)
         pil_frame = Image.new("RGBA", (width, height), (*outer_bg, 255))
         draw = ImageDraw.Draw(pil_frame)
-        cx0, cy0 = (width - card_w) // 2, 226
+        # Center the floating TradingView card smoothly inside the stage (y=220..1500)
+        stage_top, stage_h = 220, 1280
+        cx0 = (width - card_w) // 2
+        cy0 = stage_top + (stage_h - card_h) // 2
         draw.rounded_rectangle((cx0 + 10, cy0 + 14, cx0 + card_w + 10, cy0 + card_h + 14), radius=30, fill=(15, 23, 42, 48))
         crop_pil = Image.fromarray(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)).convert("RGBA")
         mask = Image.new("L", (card_w, card_h), 0)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, card_w, card_h), radius=28, fill=255)
         pil_frame.paste(crop_pil, (cx0, cy0), mask)
-        draw.rounded_rectangle((cx0, cy0, cx0 + card_w, cy0 + card_h), radius=28, outline=(203, 213, 225, 255) if is_light else (51, 65, 85, 255), width=3)
+        draw.rounded_rectangle((cx0, cy0, cx0 + card_w, cy0 + card_h), radius=28, outline=(203, 213, 225, 255) if is_light else (56, 189, 248, 160), width=3)
 
         # Top crisp title bar
         draw.rounded_rectangle((38, 84, width - 38, 192), radius=24, fill=(15, 23, 42, 245), outline=(37, 99, 235, 255), width=3)
