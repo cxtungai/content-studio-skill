@@ -55,11 +55,11 @@ python3 skills/content-studio/scripts/render_video.py \
 - Nếu dùng OpenAI cho video dài 16:9 muốn giảm 50% chi phí mà giữ full nét `1536×1024`, dùng `--batch`.
 - **Chế độ Chart Replay trên engine biểu đồ TradingView thật (`Lightweight Charts`, không giọng AI, an toàn trước đợt quét AI voice của YouTube):**
   - Dữ liệu nến thật: `BTCUSDT` / `ETHUSDT` / `SOLUSDT` từ Binance public OHLCV; `XAUUSD` dùng proxy vàng tương lai COMEX `GC=F` qua Yahoo Finance (không cần đăng nhập/cào trang TradingView).
-  - Giao diện (`--theme`): `tradingview_light` (mặc định) hoặc `dark_neon`. Khung giờ (`--interval`): `15m`, `1h`, `4h`.
+  - Giao diện (`--theme`): `tradingview_light` (mặc định) hoặc `dark_neon`. Khung giờ (`--interval`): `auto` (mặc định), `1d`, `4h`, `1h`, `15m`, `5m` — tự động hạ xuống khung nhỏ hơn nếu khung hiện tại không đủ `>= 65` cây nến rõ cấu trúc.
   ```bash
   python3 skills/content-studio/scripts/chart_replay.py \
     --symbol BTCUSDT \
-    --interval 1h \
+    --interval auto \
     --theme tradingview_light \
     --knowledge /tmp/cs_knowledge.json \
     --out ./output/chart_replay_9x16.mp4

@@ -46,12 +46,19 @@ def _ease_out_back(t: float) -> float:
     return 1.0 + c3 * ((t - 1.0) ** 3) + c1 * ((t - 1.0) ** 2)
 
 
-def _fetch_real_ohlcv(symbol: str = "BTCUSDT", interval: str = "1h") -> tuple[list[tuple[int, float, float, float, float, float]], str, str]:
+_TF_LADDER = ["1d", "4h", "1h", "15m", "5m"]
+_YF_RANGES = {"1d": "2y", "1h": "60d", "15m": "60d", "5m": "30d"}
+
+
+def _fetch_real_ohlcv(symbol: str = "BTCUSDT", interval: str = "15m") -> tuple[list[tuple[int, float, float, float, float, float]], str, str]:
     """Fetch real OHLCV candles from Binance (crypto) or Yahoo Finance (XAUUSD / stocks)."""
     sym = symbol.upper().replace("/", "")
     if sym in ("XAUUSD", "GOLD", "GC=F"):
         yf_sym = "GC=F"
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{yf_sym}?range=60d&interval={interval}"
+        if interval not in _YF_RANGES:
+            raise ValueError(f"Yahoo Finance không hỗ trợ khung {interval} cho {yf_sym}")
+        rng = _YF_RANGES[interval]
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{yf_sym}?range={rng}&interval={interval}"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         yj = json.loads(urllib.request.urlopen(req, timeout=15).read().decode())["chart"]["result"][0]
         ts = yj["timestamp"]
@@ -83,55 +90,66 @@ def _find_best_flag_setup(
     disp_symbol: str,
     exchange: str,
     interval: str,
+    min_window_bars: int = 65,
 ) -> tuple[list[tuple[int, float, float, float, float, float]], dict[str, Any]]:
-    min_pct = 0.010 if "XAU" in disp_symbol else (0.012 if interval == "15m" else (0.018 if interval == "1h" else 0.025))
+    min_pct_map = {"1d": 0.06, "4h": 0.03, "1h": 0.018, "15m": 0.010, "5m": 0.006}
+    min_pct = min_pct_map.get(interval, 0.012)
+    if "XAU" in disp_symbol:
+        min_pct *= 0.65
+
     best = None
-    for i in range(10, len(ks) - 35):
-        for pole_len in range(5, 14):
-            p0_low = min(k[3] for k in ks[i : i + 2])
+    for i in range(20, len(ks) - 50):
+        for pole_len in range(10, 25):
+            p0_low = min(k[3] for k in ks[i : i + 3])
             top_idx = i + pole_len
             p1_high = ks[top_idx][2]
             pole_h = p1_high - p0_low
             if p0_low <= 0 or pole_h / p0_low < min_pct:
                 continue
             bulls = sum(1 for k in ks[i : top_idx + 1] if k[4] >= k[1])
-            if bulls / (pole_len + 1) < 0.55:
+            if bulls / (pole_len + 1) < 0.52:
                 continue
-            for flag_len in range(7, 22):
+            for flag_len in range(14, 35):
                 brk_idx = top_idx + flag_len
-                if brk_idx + 14 >= len(ks):
+                if brk_idx + 20 >= len(ks):
                     continue
                 flag_bars = ks[top_idx + 1 : brk_idx]
                 f_low = min(k[3] for k in flag_bars)
                 f_high = max(k[2] for k in flag_bars)
                 retrace = (p1_high - f_low) / pole_h
-                if not (0.15 <= retrace <= 0.55) or f_high > p1_high * 1.005:
+                if not (0.15 <= retrace <= 0.55) or f_high > p1_high * 1.006:
                     continue
-                res_level = max(k[2] for k in flag_bars[1:])
+                res_level = max(k[2] for k in flag_bars[2:])
                 if ks[brk_idx][4] <= res_level:
                     continue
                 entry = res_level
                 stop = f_low - pole_h * 0.06
                 target = entry + pole_h * 0.78
                 hit_idx, stopped = None, False
-                for j in range(brk_idx, min(len(ks), brk_idx + 24)):
+                for j in range(brk_idx, min(len(ks), brk_idx + 38)):
                     if ks[j][3] <= stop:
                         stopped = True
                         break
                     if ks[j][2] >= target:
                         hit_idx = j
                         break
-                if not stopped and hit_idx and (hit_idx - brk_idx) >= 4:
-                    score = (pole_h / p0_low) * 100 - abs(retrace - 0.35) * 35
+                if not stopped and hit_idx and (hit_idx - brk_idx) >= 8:
+                    total_bars = (hit_idx + 8) - max(0, i - 20)
+                    if total_bars < min_window_bars:
+                        continue
+                    density_bonus = min(20.0, (pole_len + flag_len) * 0.35)
+                    score = (pole_h / p0_low) * 100 - abs(retrace - 0.35) * 35 + density_bonus
                     if best is None or score > best[0]:
                         best = (score, i, top_idx, brk_idx, hit_idx, p0_low, p1_high, entry, stop, target, f_low)
 
     if not best:
-        raise RuntimeError(f"Không tìm thấy mẫu hình Bullish Flag rõ nét cho {disp_symbol} {interval}.")
+        raise RuntimeError(
+            f"Không đủ số cây nến (>={min_window_bars} nến) để tạo mô hình Bullish Flag rõ nét trên {disp_symbol} khung {interval}."
+        )
 
     _, i, top_idx, brk_idx, hit_idx, p0_low, p1_high, entry, stop, target, f_low = best
-    w_start = max(0, i - 8)
-    w_end = min(len(ks), hit_idx + 5)
+    w_start = max(0, i - 20)
+    w_end = min(len(ks), hit_idx + 8)
     window = ks[w_start:w_end]
 
     pi, ti, bi, hi = i - w_start, top_idx - w_start, brk_idx - w_start, hit_idx - w_start
@@ -536,10 +554,39 @@ def _synth_electronic_beat(out_wav: Path, duration: float = 24.0, drop_time: flo
         wf.writeframes(pcm.tobytes())
 
 
+def _select_best_timeframe_setup(
+    symbol: str,
+    interval: str = "auto",
+    min_window_bars: int = 65,
+) -> tuple[list[tuple[int, float, float, float, float, float]], dict[str, Any]]:
+    """Try the requested timeframe first; if too few candles form a clean pattern, step down (1d -> 4h -> 1h -> 15m -> 5m)."""
+    req = interval.lower().strip()
+    if req == "auto":
+        candidates = ["1h", "15m", "5m"]
+    elif req in _TF_LADDER:
+        candidates = _TF_LADDER[_TF_LADDER.index(req) :]
+    else:
+        candidates = [req, "1h", "15m", "5m"]
+
+    last_err: Exception | None = None
+    for tf in candidates:
+        try:
+            ks, disp_sym, exchange = _fetch_real_ohlcv(symbol=symbol, interval=tf)
+            window, meta = _find_best_flag_setup(ks, disp_sym, exchange, tf, min_window_bars=min_window_bars)
+            meta["candle_count"] = len(window)
+            if tf != req and req != "auto":
+                print(f"[auto-tf] Khung {req.upper()} ít nến/chưa rõ cấu trúc -> tự động chuyển sang khung {tf.upper()} ({len(window)} nến).")
+            return window, meta
+        except Exception as exc:
+            last_err = exc
+            continue
+    raise RuntimeError(f"Không tìm được mẫu hình đủ nến cho {symbol} (đã thử {candidates}): {last_err}")
+
+
 def render_chart_replay(
     out_mp4: Path,
     symbol: str = "BTCUSDT",
-    interval: str = "1h",
+    interval: str = "auto",
     theme: str = "tradingview_light",
     title: str = "",
     bullets: list[str] | None = None,
@@ -547,8 +594,7 @@ def render_chart_replay(
     height: int = 1920,
     fps: int = 30,
 ) -> Path:
-    ks, disp_sym, exchange = _fetch_real_ohlcv(symbol=symbol, interval=interval)
-    window, meta = _find_best_flag_setup(ks, disp_sym, exchange, interval)
+    window, meta = _select_best_timeframe_setup(symbol=symbol, interval=interval)
     if not title:
         title = f"{meta['symbol']} ({meta['interval'].upper()}) • CỜ TĂNG +{meta['pole_pct']:.1f}%"
     if bullets is None:
@@ -756,7 +802,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Render genuine TradingView 9:16 chart replay video from real BTC/USDT or XAU/USD candles.")
     parser.add_argument("--out", required=True, help="Output MP4 path")
     parser.add_argument("--symbol", default="BTCUSDT", help="Symbol: BTCUSDT, XAUUSD, ETHUSDT, SOLUSDT")
-    parser.add_argument("--interval", default="1h", help="Timeframe: 15m, 1h, 4h")
+    parser.add_argument("--interval", default="auto", help="Timeframe: auto, 1d, 4h, 1h, 15m, 5m (auto steps down if too few candles)")
     parser.add_argument("--theme", choices=["tradingview_light", "dark_neon"], default="tradingview_light")
     parser.add_argument("--title", default="", help="Optional custom title")
     parser.add_argument("--knowledge", default="", help="Optional /tmp/cs_knowledge.json from read_secondbrain.py")
