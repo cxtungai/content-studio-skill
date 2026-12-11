@@ -10,6 +10,7 @@ import argparse
 import datetime
 import json
 import math
+import random
 import shutil
 import subprocess
 import tempfile
@@ -516,6 +517,10 @@ def _render_tradingview_snapshots(
         coords["pole_start"] = tuple(page.evaluate(f"window.getCoord({meta['pole_start'][0]}, {meta['pole_start'][1]})"))
         coords["pole_top"] = tuple(page.evaluate(f"window.getCoord({meta['pole_top'][0]}, {meta['pole_top'][1]})"))
         coords["flag_swings"] = [tuple(page.evaluate(f"window.getCoord({idx}, {pr})")) for idx, pr in meta["flag_swings"]]
+        coords["event_labels"] = [
+            (tuple(page.evaluate(f"window.getCoord({idx}, {pr})")), lbl, pos)
+            for idx, pr, lbl, pos in meta.get("event_labels", [])
+        ]
         coords["res_line"] = (
             tuple(page.evaluate(f"window.getCoord({meta['res_line'][0][0]}, {meta['res_line'][0][1]})")),
             tuple(page.evaluate(f"window.getCoord({meta['res_line'][1][0]}, {meta['res_line'][1][1]})")),
@@ -1031,6 +1036,169 @@ def _prepare_synced_music(
     return True
 
 
+def _generate_realistic_ohlcv_from_waypoints(
+    waypoints: list[tuple[int, float, float, str]],
+    start_ts: int,
+    step_sec: int = 86400,
+    volatility: float = 0.012,
+    base_vol: float = 18000.0,
+    seed: int = 42,
+) -> list[tuple[int, float, float, float, float, float]]:
+    """Generate realistic OHLCV candles via Brownian-bridge micro-waves + market-like wicks & volume."""
+    rng = random.Random(seed)
+    n_bars = waypoints[-1][0] + 1
+    closes = [0.0] * n_bars
+    vol_mults = [1.0] * n_bars
+    tags = [""] * n_bars
+
+    for wi in range(len(waypoints) - 1):
+        i0, p0, vm0, tag0 = waypoints[wi]
+        i1, p1, vm1, tag1 = waypoints[wi + 1]
+        span = max(1, i1 - i0)
+        closes[i0] = p0
+        vol_mults[i0] = vm0
+        tags[i0] = tag0
+        # Brownian bridge between waypoint i0 and i1 so price hits exact structural pivots naturally
+        noise = [0.0]
+        for k in range(1, span):
+            noise.append(noise[-1] + rng.gauss(0.0, volatility * p0))
+        end_noise = noise[-1] + rng.gauss(0.0, volatility * p0)
+        for k in range(1, span):
+            frac = k / span
+            bridge = noise[k] - frac * end_noise
+            # Dampen bridge near endpoints so pivots stay clean
+            env = math.sin(frac * math.pi)
+            closes[i0 + k] = max(p0 * 0.5, p0 + (p1 - p0) * frac + bridge * 0.55 * env)
+            vol_mults[i0 + k] = vm0 + (vm1 - vm0) * frac
+        closes[i1] = p1
+        vol_mults[i1] = vm1
+        tags[i1] = tag1
+
+    ks: list[tuple[int, float, float, float, float, float]] = []
+    for i in range(n_bars):
+        ts = start_ts + i * step_sec
+        c = closes[i]
+        o = closes[i - 1] * (1.0 + rng.gauss(0.0, 0.0012)) if i > 0 else c * 1.008
+        body_hi, body_lo = max(o, c), min(o, c)
+        body = abs(c - o)
+        # Exponential wick lengths (realistic market microstructure)
+        up_wick = body_hi * (0.0025 + rng.expovariate(1.0 / (volatility * 0.55)))
+        dn_wick = body_lo * (0.0025 + rng.expovariate(1.0 / (volatility * 0.55)))
+        tag = tags[i]
+        if tag == "SC":
+            # Selling Climax: wide spread panic drop with strong lower absorption wick
+            o = max(o, c * 1.045)
+            body_hi, body_lo = max(o, c), min(o, c)
+            dn_wick = c * 0.032
+            up_wick = c * 0.006
+        elif tag == "SPRING":
+            # Spring shakeout: pokes below support and closes strongly back inside range
+            dn_wick = c * 0.036
+            o = c * 0.992
+            body_hi, body_lo = max(o, c), min(o, c)
+            up_wick = c * 0.007
+        elif tag == "SOS":
+            # Sign of Strength: wide bullish candle with small wicks
+            o = min(o, c * 0.965)
+            body_hi, body_lo = max(o, c), min(o, c)
+            up_wick = c * 0.005
+            dn_wick = c * 0.006
+        h = body_hi + up_wick
+        l = max(1.0, body_lo - dn_wick)
+        spread_factor = 0.75 + 1.4 * (body / max(c * 0.01, 1e-6))
+        vol = base_vol * vol_mults[i] * spread_factor * rng.uniform(0.75, 1.35)
+        ks.append((ts, round(o, 2), round(h, 2), round(l, 2), round(c, 2), round(vol, 1)))
+    return ks
+
+
+def _build_simulated_wyckoff_accumulation(
+    symbol: str = "BTCUSDT",
+    interval: str = "1d",
+) -> tuple[list[tuple[int, float, float, float, float, float]], dict[str, Any]]:
+    """Build a hyper-realistic simulated Wyckoff Accumulation (Phases A-E) grounded in SecondBrain."""
+    base = 60000.0 if "BTC" in symbol.upper() else (2600.0 if "XAU" in symbol.upper() else 3000.0)
+    disp_sym = "BTC/USDT" if "BTC" in symbol.upper() else ("XAU/USD" if "XAU" in symbol.upper() else symbol.upper())
+    step_sec = 86400 if interval == "1d" else (14400 if interval == "4h" else 3600)
+    start_ts = int(datetime.datetime(2025, 1, 10, tzinfo=datetime.timezone.utc).timestamp())
+
+    # Classic Wyckoff Accumulation waypoints (bar_idx, close_price, vol_mult, event_tag)
+    # Phase A: Downtrend -> PS -> SC (Support) -> AR (Resistance) -> ST
+    # Phase B: Range oscillation with drying volume
+    # Phase C: Spring (shakeout below Support!) -> Test
+    # Phase D: SOS (breakout above Resistance) -> LPS (pullback onto Support = ENTRY LONG!)
+    # Phase E: Markup rally to TARGET
+    sup = base * 0.84
+    res = base * 0.96
+    waypoints = [
+        (0, base * 1.18, 1.0, ""),
+        (8, base * 1.05, 1.1, ""),
+        (14, base * 0.92, 1.5, "PS"),
+        (18, base * 0.97, 1.0, ""),
+        (24, sup * 1.01, 3.2, "SC"),      # Selling Climax (massive volume + lower wick)
+        (33, res * 0.995, 1.7, "AR"),     # Automatic Rally (defines Resistance)
+        (43, sup * 1.015, 0.72, "ST"),    # Secondary Test (low volume)
+        (53, res * 0.985, 0.85, ""),      # Phase B upper test
+        (61, sup * 1.02, 0.58, "ST2"),    # Supply drying up
+        (69, sup * 0.992, 1.35, "SPRING"),# Phase C: Spring shakeout below Support!
+        (76, sup * 1.055, 0.55, "TEST"),  # Low-volume higher-low Test
+        (86, res * 1.045, 2.25, "SOS"),   # Phase D: Sign of Strength ("Nhảy qua lạch")
+        (93, res * 1.005, 0.52, "LPS"),   # Last Point of Support (retest Resistance -> Support = ENTRY!)
+        (103, base * 1.11, 1.75, ""),     # Phase E: Markup wave 1
+        (108, base * 1.08, 0.75, ""),     # Micro pullback
+        (120, base * 1.24, 2.1, ""),      # Markup rally smashing TARGET!
+    ]
+    ks = _generate_realistic_ohlcv_from_waypoints(waypoints, start_ts=start_ts, step_sec=step_sec, volatility=0.011, seed=2026)
+
+    sc_idx, ar_idx, st_idx, sp_idx, sos_idx, lps_idx = 24, 33, 43, 69, 86, 93
+    sup_price = min(ks[sc_idx][3], ks[st_idx][3])
+    res_price = ks[ar_idx][2]
+    entry_price = ks[lps_idx][4]
+    stop_price = ks[sp_idx][3] * 0.995
+    target_price = entry_price + (res_price - sup_price) * 2.15
+    rr = (target_price - entry_price) / max(entry_price - stop_price, 1e-6)
+
+    t0_s = datetime.datetime.fromtimestamp(ks[0][0], tz=datetime.timezone.utc).strftime("%d/%m/%Y")
+    t1_s = datetime.datetime.fromtimestamp(ks[-1][0], tz=datetime.timezone.utc).strftime("%d/%m/%Y")
+    meta = {
+        "symbol": f"{disp_sym} (MÔ PHỎNG)",
+        "exchange": "SECONDBRAIN • WYCKOFF",
+        "interval": interval,
+        "date_label": f"MÔ PHỎNG WYCKOFF • {t0_s} – {t1_s}",
+        "pattern_name": "WYCKOFF TÍCH LŨY (PHA A–E)",
+        "pole_start": (0, ks[0][2]),
+        "pole_top": (sc_idx, ks[sc_idx][3]),
+        "flag_swings": [
+            (sc_idx, ks[sc_idx][3]),
+            (ar_idx, ks[ar_idx][2]),
+            (st_idx, ks[st_idx][3]),
+            (53, ks[53][2]),
+            (sp_idx, ks[sp_idx][3]),
+            (sos_idx, ks[sos_idx][2]),
+            (lps_idx, ks[lps_idx][3]),
+        ],
+        "res_line": ((sc_idx, res_price), (lps_idx + 4, res_price)),
+        "sup_line": ((sc_idx, sup_price), (lps_idx + 4, sup_price)),
+        "event_labels": [
+            (14, ks[14][3], "PS", "below"),
+            (sc_idx, ks[sc_idx][3], "SC", "below"),
+            (ar_idx, ks[ar_idx][2], "AR", "above"),
+            (st_idx, ks[st_idx][3], "ST", "below"),
+            (sp_idx, ks[sp_idx][3], "SPRING!", "below"),
+            (sos_idx, ks[sos_idx][2], "SOS", "above"),
+            (lps_idx, ks[lps_idx][3], "LPS", "below"),
+        ],
+        "breakout_idx": lps_idx,
+        "entry_price": entry_price,
+        "stop_price": stop_price,
+        "target_price": target_price,
+        "target_hit_idx": len(ks) - 4,
+        "pole_pct": ((res_price - sup_price) / sup_price) * 100.0,
+        "rr_ratio": rr,
+        "candle_count": len(ks),
+    }
+    return ks, meta
+
+
 def render_chart_replay(
     out_mp4: Path,
     symbol: str = "BTCUSDT",
@@ -1041,22 +1209,35 @@ def render_chart_replay(
     start_date: str = "",
     end_date: str = "",
     anchors: dict[str, Any] | None = None,
+    pattern: str = "flag",
     music: str = "mortals_funk",
     music_drop_sec: float = 0.0,
     width: int = 1080,
     height: int = 1920,
     fps: int = 30,
 ) -> Path:
-    window, meta = _select_best_timeframe_setup(symbol=symbol, interval=interval, start_date=start_date, end_date=end_date, anchors=anchors)
-    if not title:
-        title = f"{meta['symbol']} ({meta['interval'].upper()}) • CỜ TĂNG +{meta['pole_pct']:.1f}%"
-    if bullets is None:
-        bullets = [
-            f"Biểu đồ thật {meta['symbol']} khung {meta['interval'].upper()} ({meta['date_label']}): cán cờ +{meta['pole_pct']:.1f}%.",
-            "Giá tích lũy hẹp trong kênh song song, khối lượng giảm rõ rệt.",
-            f"Phá vỡ cạnh trên tại {meta['entry_price']:,.1f} → mục tiêu {meta['target_price']:,.1f} (R:R ≈ {meta['rr_ratio']:.1f}:1).",
-            "Nội dung minh họa kiến thức, không phải khuyến nghị đầu tư.",
-        ]
+    if pattern.lower() in ("wyckoff", "wyckoff_accumulation"):
+        window, meta = _build_simulated_wyckoff_accumulation(symbol=symbol, interval="1d" if interval == "auto" else interval)
+        if not title:
+            title = "CẤU TRÚC WYCKOFF • VÙNG TÍCH LŨY (PHA A–E)"
+        if bullets is None:
+            bullets = [
+                "Pha A–B: Bán tháo (SC) + Hồi tự động (AR) tạo biên Hỗ trợ/Kháng cự; ST khối lượng nhỏ dần cho thấy cung cạn.",
+                "Pha C (Spring): Giá quét thủng nhẹ hỗ trợ bẫy phe bán cuối cùng rồi rút chân quay lại vùng gom.",
+                "Pha D (SOS → LPS): Nến thân rộng + volume lớn phá kháng cự, lùi lại kiểm tra (LPS) là điểm vào lệnh tối ưu.",
+                "Pha E: Đẩy giá rời vùng tích lũy. Nguồn: SecondBrain (Wyckoff 1922; Bogomazov & Fraser).",
+            ]
+    else:
+        window, meta = _select_best_timeframe_setup(symbol=symbol, interval=interval, start_date=start_date, end_date=end_date, anchors=anchors)
+        if not title:
+            title = f"{meta['symbol']} ({meta['interval'].upper()}) • CỜ TĂNG +{meta['pole_pct']:.1f}%"
+        if bullets is None:
+            bullets = [
+                f"Biểu đồ thật {meta['symbol']} khung {meta['interval'].upper()} ({meta['date_label']}): cán cờ +{meta['pole_pct']:.1f}%.",
+                "Giá tích lũy hẹp trong kênh song song, khối lượng giảm rõ rệt.",
+                f"Phá vỡ cạnh trên tại {meta['entry_price']:,.1f} → mục tiêu {meta['target_price']:,.1f} (R:R ≈ {meta['rr_ratio']:.1f}:1).",
+                "Nội dung minh họa kiến thức, không phải khuyến nghị đầu tư.",
+            ]
 
     CW, CH = 1960, 1380
     is_light = theme == "tradingview_light"
@@ -1067,6 +1248,7 @@ def render_chart_replay(
 
     pole_p0, pole_p1 = coords["pole_start"], coords["pole_top"]
     swings_xy = coords["flag_swings"]
+    event_labels_xy = coords.get("event_labels", [])
     res_p0, res_p1 = coords["res_line"]
     sup_p0, sup_p1 = coords["sup_line"]
     entry_xy, stop_xy, target_xy = coords["entry_xy"], coords["stop_xy"], coords["target_xy"]
@@ -1131,6 +1313,26 @@ def render_chart_replay(
             if rp > 0.55:
                 cv2.putText(chart, "Resistance Line", (res_p0[0] + 25, res_p0[1] - 16), cv2.FONT_HERSHEY_DUPLEX, 0.85, (35, 35, 190) if is_light else (180, 255, 200), 2, cv2.LINE_AA)
                 cv2.putText(chart, "Support Line", (sup_p0[0] + 15, sup_p0[1] + 38), cv2.FONT_HERSHEY_DUPLEX, 0.85, (35, 35, 190) if is_light else (180, 245, 255), 2, cv2.LINE_AA)
+
+        # Optional structural event badges (e.g. Wyckoff PS / SC / AR / ST / SPRING / SOS / LPS)
+        if event_labels_xy and t >= 2.6:
+            n_ev = len(event_labels_xy)
+            ev_prog = _ease_in_out((t - 2.6) / 3.4) * n_ev
+            for ei, ((ex, ey), lbl, pos) in enumerate(event_labels_xy):
+                if ev_prog >= ei:
+                    is_spring = "SPRING" in lbl.upper()
+                    is_sos = "SOS" in lbl.upper()
+                    bg = (30, 120, 245) if is_spring else ((20, 165, 95) if is_sos else (55, 65, 85))
+                    fg = (255, 255, 255)
+                    dy = -42 if pos == "above" else 44
+                    cv2.circle(chart, (ex, ey), 9, bg, -1, cv2.LINE_AA)
+                    cv2.circle(chart, (ex, ey), 12, (255, 255, 255), 2, cv2.LINE_AA)
+                    (tw, th), _ = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_DUPLEX, 0.68, 2)
+                    px0, py0 = max(12, ex - tw // 2 - 12), max(12, ey + dy - th - 8)
+                    px1, py1 = min(CW - 12, px0 + tw + 24), py0 + th + 18
+                    cv2.rectangle(chart, (px0, py0), (px1, py1), bg, -1)
+                    cv2.rectangle(chart, (px0, py0), (px1, py1), (255, 255, 255), 1, cv2.LINE_AA)
+                    cv2.putText(chart, lbl, (px0 + 12, py1 - 8), cv2.FONT_HERSHEY_DUPLEX, 0.68, fg, 2, cv2.LINE_AA)
 
         # Phase 4: Entry + TradingView Long Position Tool
         if t >= 6.4:
@@ -1297,7 +1499,8 @@ def render_chart_replay(
 
         if 11.8 <= t <= 15.8:
             kw, kh = 860, 1020
-            card_im = _draw_knowledge_card(kw, kh, (t - 12.1) / 3.3, "MÔ HÌNH CỜ TĂNG • BULLISH FLAG", f"SECONDBRAIN • {meta['symbol']} {meta['interval'].upper()}", bullets)
+            card_title = meta.get("pattern_name", "MÔ HÌNH CỜ TĂNG • BULLISH FLAG")
+            card_im = _draw_knowledge_card(kw, kh, (t - 12.1) / 3.3, card_title, f"SECONDBRAIN • {meta['symbol']} {meta['interval'].upper()}", bullets)
             if t < 12.25:
                 sc, x_off = _ease_out_back((t - 11.8) / 0.45), int((1.0 - min(1.0, _ease_out_back((t - 11.8) / 0.45))) * -320)
             elif t > 15.4:
@@ -1331,6 +1534,7 @@ def main() -> int:
     parser.add_argument("--start-date", default="", help="Optional start date (YYYY-MM-DD or DD/MM/YYYY), e.g. 2024-01-23")
     parser.add_argument("--end-date", default="", help="Optional end date (YYYY-MM-DD or DD/MM/YYYY), e.g. 2024-11-30")
     parser.add_argument("--anchors-json", default="", help="Optional JSON file with exact trendline anchor dates/prices matching user's reference screenshot")
+    parser.add_argument("--pattern", default="flag", choices=["flag", "wyckoff_accumulation"], help="Pattern mode: 'flag' (real market chart) or 'wyckoff_accumulation' (hyper-realistic simulated TradingView chart from SecondBrain)")
     parser.add_argument("--theme", choices=["tradingview_light", "dark_neon"], default="tradingview_light")
     parser.add_argument("--title", default="", help="Optional custom title")
     parser.add_argument("--knowledge", default="", help="Optional /tmp/cs_knowledge.json from read_secondbrain.py")
@@ -1361,6 +1565,7 @@ def main() -> int:
         start_date=args.start_date,
         end_date=args.end_date,
         anchors=anchors,
+        pattern=args.pattern,
         music=args.music,
         music_drop_sec=args.music_drop_sec,
         fps=args.fps,
