@@ -65,6 +65,17 @@ python3 skills/content-studio/scripts/render_video.py \
     --out ./output/chart_replay_9x16.mp4
   ```
 
+- **Chế độ hậu kỳ trực tiếp video bạn tự quay trên TradingView (`enhance_chart_video.py`):**
+  - Nhận file MP4 quay chart TradingView (tốt nhất là bản thô chưa dính hiệu ứng cũ) → nâng lên Full HD `1080×1920`, thêm **neon bloom làm nổi nến, zoom + nghiêng 3D theo nhịp, chromatic aberration + hạt pháo sáng lúc breakout, khung header + nhân vật biểu cảm 4 trạng thái + CTA `SecondBrain`**.
+  ```bash
+  python3 skills/content-studio/scripts/enhance_chart_video.py \
+    --input ./raw_tradingview.mp4 \
+    --title "CỜ ĐUÔI NHEO TĂNG • BTC" \
+    --subtitle "TRADINGVIEW REPLAY • BULLISH PENNANT" \
+    --drop-time 16.5 \
+    --out ./output/enhanced_9x16.mp4
+  ```
+
 ## 4. Gửi duyệt & Auto-Post đa nền tảng (Bắt buộc có xác nhận người dùng)
 
 1. Gửi bản nháp (`social_posts.md` + `final_remake_vi.mp4`) trong chat hoặc qua Telegram (`notify_telegram.py`) để người dùng duyệt.
