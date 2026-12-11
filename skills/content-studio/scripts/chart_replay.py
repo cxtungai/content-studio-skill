@@ -908,6 +908,129 @@ def _select_best_timeframe_setup(
     raise RuntimeError(f"Không tìm được mẫu hình đủ nến cho {symbol} (đã thử {candidates}): {last_err}")
 
 
+HOT_MUSIC_PRESETS: dict[str, tuple[str, str]] = {
+    "mortals_funk": (
+        "https://soundcloud.com/nocopyrightsounds/lxngvx-warriyo-mortals-funk-remix-ncs-release",
+        "LXNGVX, Warriyo - Mortals Funk Remix (Viral Phonk/Funk)",
+    ),
+    "memory_reboot": (
+        "https://soundcloud.com/voj_official/narvent-memory-reboot",
+        "VØJ & Narvent - Memory Reboot (Viral Dark Synthwave)",
+    ),
+    "metamorphosis": (
+        "https://soundcloud.com/666astra666-ffdd/metamorphosis",
+        "INTERWORLD - METAMORPHOSIS (Viral Dark Phonk)",
+    ),
+    "cyberpunk": (
+        "https://soundcloud.com/nocopyrightsounds/max-brhon-cyberpunk-ncs-release",
+        "Max Brhon - Cyberpunk (Dark Electronic Bass)",
+    ),
+    "dangerous_phonk": (
+        "https://soundcloud.com/nocopyrightsounds/angelplaya-dangerous-ncs-release",
+        "ANGELPLAYA - DANGEROUS (Hard Phonk Drop)",
+    ),
+}
+
+
+def _detect_bass_drop_sec(audio_path: Path, min_drop_sec: float = 16.0, tail_needed: float = 8.0) -> float:
+    """Detect the sharpest build-up -> bass-drop transition in a track using low-frequency RMS energy."""
+    proc = subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-i", str(audio_path),
+            "-af", "lowpass=f=220", "-ac", "1", "-ar", "8000", "-f", "s16le", "-",
+        ],
+        capture_output=True,
+        check=True,
+    )
+    samples = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+    sr = 8000
+    total_sec = len(samples) / sr
+    if total_sec < min_drop_sec + 4.0:
+        return max(0.0, total_sec - tail_needed)
+
+    win = int(0.25 * sr)
+    n_wins = len(samples) // win
+    if n_wins < 20:
+        return min_drop_sec
+    rms = np.sqrt(np.mean(samples[: n_wins * win].reshape(n_wins, win) ** 2, axis=1))
+    times = np.arange(n_wins) * 0.25
+
+    best_score = -1.0
+    best_t = min_drop_sec
+    max_search_t = min(total_sec - tail_needed, 90.0)
+    for i in range(12, n_wins - 12):
+        t = float(times[i])
+        if t < min_drop_sec or t > max_search_t:
+            continue
+        pre = float(np.mean(rms[i - 8 : i])) + 1e-4
+        post = float(np.mean(rms[i : i + 10]))
+        # Favor sharp energy jump into high-energy bass drop
+        score = (post - pre) * (post / pre) * post
+        if score > best_score:
+            best_score = score
+            best_t = t
+    return best_t
+
+
+def _prepare_synced_music(
+    music_spec: str,
+    out_wav: Path,
+    duration: float = 24.0,
+    drop_time: float = 16.0,
+    manual_drop_sec: float = 0.0,
+) -> bool:
+    """Download/load a hot track and align its exact bass drop to `drop_time` (breakout launch)."""
+    spec = (music_spec or "").strip()
+    if not spec or spec.lower() == "synth":
+        return False
+
+    cache_dir = Path("/tmp/chart_replay_music_cache")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    src_audio: Path | None = None
+    label = spec
+
+    if spec.lower() in HOT_MUSIC_PRESETS:
+        url, label = HOT_MUSIC_PRESETS[spec.lower()]
+        cached = cache_dir / f"{spec.lower()}.mp3"
+        if not cached.exists():
+            subprocess.run(
+                ["yt-dlp", "-q", "-x", "--audio-format", "mp3", "--audio-quality", "0", "-o", str(cache_dir / f"{spec.lower()}.%(ext)s"), url],
+                check=True,
+            )
+        src_audio = cached
+    elif spec.startswith(("http://", "https://")):
+        key = str(abs(hash(spec)))[:12]
+        cached = cache_dir / f"url_{key}.mp3"
+        if not cached.exists():
+            subprocess.run(
+                ["yt-dlp", "-q", "-x", "--audio-format", "mp3", "--audio-quality", "0", "-o", str(cache_dir / f"url_{key}.%(ext)s"), spec],
+                check=True,
+            )
+        src_audio = cached
+    else:
+        p = Path(spec).expanduser().resolve()
+        if p.exists():
+            src_audio = p
+
+    if src_audio is None or not src_audio.exists():
+        return False
+
+    drop_at = manual_drop_sec if manual_drop_sec > 0 else _detect_bass_drop_sec(src_audio, min_drop_sec=drop_time, tail_needed=max(4.0, duration - drop_time))
+    start_sec = max(0.0, drop_at - drop_time)
+    fade_out_st = max(0.5, duration - 1.3)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-ss", f"{start_sec:.2f}", "-t", f"{duration:.2f}", "-i", str(src_audio),
+            "-af", f"afade=t=in:st=0:d=0.6,afade=t=out:st={fade_out_st:.2f}:d=1.3,loudnorm=I=-14:TP=-1.5:LRA=11",
+            "-ar", "44100", "-ac", "2", str(out_wav),
+        ],
+        check=True,
+    )
+    print(f"[music] Đã ghép nhạc '{label}' | tự khớp bass drop tại {drop_at:.1f}s -> đúng nhịp breakout {drop_time:.1f}s (cắt từ {start_sec:.1f}s).")
+    return True
+
+
 def render_chart_replay(
     out_mp4: Path,
     symbol: str = "BTCUSDT",
@@ -918,6 +1041,8 @@ def render_chart_replay(
     start_date: str = "",
     end_date: str = "",
     anchors: dict[str, Any] | None = None,
+    music: str = "mortals_funk",
+    music_drop_sec: float = 0.0,
     width: int = 1080,
     height: int = 1920,
     fps: int = 30,
@@ -951,7 +1076,13 @@ def render_chart_replay(
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     raw_mp4 = out_mp4.parent / "_tv_lwc_raw.mp4"
     wav_path = out_mp4.parent / "_tv_lwc_beat.wav"
-    _synth_electronic_beat(wav_path, duration=duration, drop_time=16.0)
+    music_ok = False
+    try:
+        music_ok = _prepare_synced_music(music, wav_path, duration=duration, drop_time=16.0, manual_drop_sec=music_drop_sec)
+    except Exception as exc:
+        print(f"[music] Không tải được nhạc '{music}' ({exc}) -> chuyển về beat điện tử tích hợp.")
+    if not music_ok:
+        _synth_electronic_beat(wav_path, duration=duration, drop_time=16.0)
     writer = cv2.VideoWriter(str(raw_mp4), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
 
     bi, n_bars = meta["breakout_idx"], len(window)
@@ -1203,6 +1334,8 @@ def main() -> int:
     parser.add_argument("--theme", choices=["tradingview_light", "dark_neon"], default="tradingview_light")
     parser.add_argument("--title", default="", help="Optional custom title")
     parser.add_argument("--knowledge", default="", help="Optional /tmp/cs_knowledge.json from read_secondbrain.py")
+    parser.add_argument("--music", default="mortals_funk", help="Hot music preset (mortals_funk, memory_reboot, metamorphosis, cyberpunk, dangerous_phonk), local MP3/WAV path, URL (TikTok/SoundCloud), or 'synth'")
+    parser.add_argument("--music-drop-sec", type=float, default=0.0, help="Optional manual bass-drop timestamp in seconds (0 = auto-detect & sync to 16.0s breakout)")
     parser.add_argument("--fps", type=int, default=30)
     args = parser.parse_args()
 
@@ -1228,6 +1361,8 @@ def main() -> int:
         start_date=args.start_date,
         end_date=args.end_date,
         anchors=anchors,
+        music=args.music,
+        music_drop_sec=args.music_drop_sec,
         fps=args.fps,
     )
     print(f"OK rendered genuine TradingView chart_replay ({args.symbol} {args.interval}, {args.theme}) -> {out_path}")

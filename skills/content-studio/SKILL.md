@@ -55,14 +55,18 @@ python3 skills/content-studio/scripts/render_video.py \
 - Nếu dùng OpenAI cho video dài 16:9 muốn giảm 50% chi phí mà giữ full nét `1536×1024`, dùng `--batch`.
 - **Chế độ Chart Replay trên engine biểu đồ TradingView thật (`Lightweight Charts`, không giọng AI, an toàn trước đợt quét AI voice của YouTube):**
   - Dữ liệu nến thật: `BTCUSDT` / `ETHUSDT` / `SOLUSDT` từ Binance public OHLCV; `XAUUSD` dùng proxy vàng tương lai COMEX `GC=F` qua Yahoo Finance (không cần đăng nhập/cào trang TradingView).
-  - Giao diện (`--theme`): `tradingview_light` (mặc định) hoặc `dark_neon`. Khung giờ (`--interval`): `auto` (mặc định), `1d`, `4h`, `1h`, `15m`, `5m` — tự động hạ xuống khung nhỏ hơn nếu khung hiện tại không đủ `>= 65` cây nến rõ cấu trúc. Hỗ trợ truyền trực tiếp `--start-date` & `--end-date` (`DD/MM/YYYY` hoặc `YYYY-MM-DD`) khi người dùng chỉ định sẵn giai đoạn mẫu hình trên TradingView (không cần quay Bandicam).
+  - Giao diện (`--theme`): `tradingview_light` (mặc định) hoặc `dark_neon`. Khung giờ (`--interval`): `auto` (mặc định), `1d`, `4h`, `1h`, `15m`, `5m` — tự động hạ xuống khung nhỏ hơn nếu khung hiện tại không đủ `>= 65` cây nến rõ cấu trúc. Hỗ trợ truyền trực tiếp `--start-date` & `--end-date` (`DD/MM/YYYY` hoặc `YYYY-MM-DD`) và `--anchors-json` (khớp chính xác 100% đường trendline theo ảnh tham khảo người dùng gửi, không cần quay Bandicam).
+  - Camera 4 nhịp tự động: bám sát nét vẽ trong khung (0–6s) → zoom-out toàn cảnh 100% (6–16s) → làm mờ khung kênh/trendline xuống 24% & zoom cận ~2.6× kèm nghiêng 3D bám theo từng cây nến chạy Breakout lên Target (16–23s).
+  - Nhạc nền tự khớp nhịp bass drop (`--music`): hỗ trợ 5 preset nhạc hot (`mortals_funk`, `memory_reboot`, `metamorphosis`, `cyberpunk`, `dangerous_phonk`), file MP3/WAV cục bộ, hoặc bất kỳ link TikTok/SoundCloud nào — tự dò điểm bass drop khớp đúng giây `16s` phá vỡ (hoặc chỉnh tay qua `--music-drop-sec`).
   ```bash
   python3 skills/content-studio/scripts/chart_replay.py \
     --symbol BTCUSDT \
     --interval 1d \
     --start-date 23/01/2024 \
     --end-date 30/11/2024 \
+    --anchors-json ./anchors.json \
     --theme dark_neon \
+    --music mortals_funk \
     --out ./output/chart_replay_9x16.mp4
   ```
 
