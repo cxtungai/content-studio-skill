@@ -962,7 +962,8 @@ def render_chart_replay(
         else:
             rp = _ease_in_out((t - 16.0) / 4.2)
             vis_count = min(n_bars, bi + int(rp * (n_bars - bi)))
-        chart = snaps[vis_count].copy()
+        base_chart = snaps[vis_count].copy()
+        chart = base_chart.copy()
         cursor_pos: tuple[int, int] | None = None
 
         # Phase 1: Flagpole
@@ -1031,21 +1032,33 @@ def render_chart_replay(
             if t < 9.5:
                 cursor_pos = (cx, cy)
 
+        # Phase 5 (Breakout Bar Replay, t >= 16.0s):
+        # Fade/dim the drawn trendlines, channel fill & dashed lines so the live running candles
+        # stand out razor-sharp, keeping only a clean Target line & subtle green hit-zone!
+        if t >= 16.0:
+            fade_p = _ease_in_out((t - 16.0) / 1.1)
+            draw_alpha = 1.0 - 0.76 * fade_p  # 1.0 -> 0.24 subtle ghost overlay
+            chart = cv2.addWeighted(chart, draw_alpha, base_chart, 1.0 - draw_alpha, 0)
+            # Keep Target line & label crisp on top so the breakout hit is unmistakable
+            box_r = target_xy[0] + 95
+            _draw_dashed_line(chart, (entry_xy[0] - 40, target_xy[1]), (box_r, target_xy[1]), (70, 235, 130) if not is_light else (80, 165, 30), thickness=3, progress=1.0)
+            cv2.putText(chart, f"TARGET {meta['target_price']:,.0f}", (entry_xy[0] + 18, target_xy[1] - 14), cv2.FONT_HERSHEY_DUPLEX, 0.86, (110, 255, 170) if not is_light else (60, 145, 20), 2, cv2.LINE_AA)
+
         if t >= 20.0:
             _draw_particles(chart, target_xy[0], target_xy[1], t - 20.0, seed=99)
             _draw_particles(chart, target_xy[0] - 70, target_xy[1] + 15, t - 20.15, seed=101)
         if cursor_pos:
             _draw_cursor(chart, cursor_pos[0], cursor_pos[1])
 
-        # Smooth Camera:
-        # 1) During drawing (t < 6.4s): track the active drawing tip so every stroke stays 100% inside the frame.
-        # 2) After drawing finishes (t >= 6.4s): smoothly zoom OUT to show 100% full overview of the entire chart
-        #    (Flagpole -> Full Channel -> Entry/SL/Target -> Bar Replay) with zero left/right cropping!
+        # Smooth 4-Stage Camera (combining full-overview + @easy.trading_ 7510589269275069714 breakout zoom):
+        # 1) Drawing (t < 6.0s): track the active drawing tip so every stroke stays 100% inside the frame.
+        # 2) Post-drawing overview (6.0s <= t < 16.0s): zoom OUT to 100% full chart overview.
+        # 3) Breakout Bar Replay (t >= 16.0s): fade trendlines & zoom IN right onto the running breakout candles
+        #    with subtle 3D tilt, chasing the live price rally straight into Target!
         max_card_w, max_card_h = 1012, 1260
         full_card_w = max_card_w
-        full_card_h = int(round(full_card_w * CH / CW))  # ~713px for 1960x1380 -> shows 100% of chart!
+        full_card_h = int(round(full_card_w * CH / CW))  # ~713px for 1960x1380 -> 100% full chart
 
-        # Compute live drawing target point so the active stroke is always centered in view
         if cursor_pos is not None:
             active_x, active_y = float(cursor_pos[0]), float(cursor_pos[1])
         elif t < 6.4:
@@ -1054,27 +1067,42 @@ def render_chart_replay(
         else:
             active_x, active_y = CW * 0.5, CH * 0.5
 
+        tilt_px = 0.0
         if t < 6.0:
-            # Smoothly follow active drawing stroke (zoomed in, portrait card)
-            zoom_out_p = 0.0
+            # Stage 1: Zoomed in, tracking live drawing stroke
+            card_h = max_card_h
+            src_w = 1040.0
             cam_x = max(560.0, min(CW - 560.0, active_x))
             cam_y = max(520.0, min(CH - 520.0, active_y))
         elif t < 7.6:
-            # Smooth zoom-out from active drawing region to 100% full chart overview!
+            # Stage 2a: Smooth zoom-out from active drawing region to 100% full chart overview
             zoom_out_p = _ease_in_out((t - 6.0) / 1.6)
             sx = max(560.0, min(CW - 560.0, float((res_p0[0] + res_p1[0]) * 0.5)))
             sy = max(520.0, min(CH - 520.0, float((res_p0[1] + sup_p1[1]) * 0.5)))
             cam_x = sx + (CW * 0.5 - sx) * zoom_out_p
             cam_y = sy + (CH * 0.5 - sy) * zoom_out_p
-        else:
-            # Full chart overview: 100% of flagpole, channel, Entry/SL/Target & Bar Replay visible!
-            zoom_out_p = 1.0
+            card_h = int(round(max_card_h + (full_card_h - max_card_h) * zoom_out_p))
+            src_w = 1040.0 + (CW - 1040.0) * zoom_out_p
+        elif t < 16.0:
+            # Stage 2b: Hold 100% full chart overview (Entry/SL/Target + SecondBrain card)
             cam_x, cam_y = CW * 0.5, CH * 0.5
+            card_h = full_card_h
+            src_w = float(CW)
+        else:
+            # Stage 3: Breakout Bar Replay — smoothly zoom IN onto the running candles & chase them to Target!
+            zoom_in_p = _ease_in_out(min(1.0, (t - 16.0) / 1.35))
+            chase_p = _ease_in_out(min(1.0, (t - 16.0) / 4.2))
+            # Live breakout focus point moves from Entry -> midpoint -> Target as candles surge upward
+            live_x = entry_xy[0] + (target_xy[0] - entry_xy[0]) * (0.25 + 0.72 * chase_p)
+            live_y = entry_xy[1] + (target_xy[1] - entry_xy[1]) * (0.20 + 0.75 * chase_p)
+            cam_x = CW * 0.5 + (live_x - CW * 0.5) * zoom_in_p
+            cam_y = CH * 0.5 + (live_y - CH * 0.5) * zoom_in_p
+            card_h = int(round(full_card_h + (max_card_h - full_card_h) * zoom_in_p))
+            # Close-up width (~760px out of 1960px = ~2.6x zoom) so every running candle is big & crisp!
+            src_w = float(CW) + (760.0 - float(CW)) * zoom_in_p
+            tilt_px = 26.0 * zoom_in_p
 
-        # Interpolate viewport card height & source crop window cleanly from zoomed-in -> 100% full chart
         card_w = max_card_w
-        card_h = int(round(max_card_h + (full_card_h - max_card_h) * zoom_out_p))
-        src_w = 1040.0 + (CW - 1040.0) * zoom_out_p
         src_h = min(float(CH), src_w * (card_h / card_w))
         half_w, half_h = src_w * 0.5, src_h * 0.5
         cam_x = max(half_w, min(CW - half_w, cam_x))
@@ -1085,8 +1113,21 @@ def render_chart_replay(
             [cam_x + half_w, cam_y + half_h],
             [cam_x - half_w, cam_y + half_h],
         ])
-        dst = np.float32([[0, 0], [card_w, 0], [card_w, card_h], [0, card_h]])
-        crop = cv2.warpPerspective(chart, cv2.getPerspectiveTransform(src, dst), (card_w, card_h), flags=cv2.INTER_LANCZOS4)
+        dst = np.float32([
+            [tilt_px, 0],
+            [card_w - tilt_px * 0.35, tilt_px * 0.45],
+            [card_w, card_h],
+            [tilt_px * 0.35, card_h - tilt_px * 0.45],
+        ])
+        crop = cv2.warpPerspective(chart, cv2.getPerspectiveTransform(src, dst), (card_w, card_h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
+        # Brief cinematic RGB chromatic pop when candles smash into Target!
+        if 19.9 <= t <= 20.8:
+            pop = math.sin(((t - 19.9) / 0.9) * math.pi)
+            shift = max(2, int(round(8 * pop)))
+            b, g, r = cv2.split(crop)
+            r_s = np.roll(r, shift, axis=1)
+            b_s = np.roll(b, -shift, axis=1)
+            crop = cv2.merge([b_s, g, r_s])
 
         outer_bg = (229, 231, 235) if is_light else (15, 23, 42)
         pil_frame = Image.new("RGBA", (width, height), (*outer_bg, 255))
