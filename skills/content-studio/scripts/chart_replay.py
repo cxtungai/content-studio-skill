@@ -85,6 +85,145 @@ def _fetch_real_ohlcv(symbol: str = "BTCUSDT", interval: str = "15m") -> tuple[l
     return ks, disp, "BINANCE / TRADINGVIEW"
 
 
+def _fit_exact_channel(
+    ks: list[tuple[int, float, float, float, float, float]],
+    top_idx: int,
+    brk_idx: int,
+    pole_h: float,
+) -> dict[str, Any] | None:
+    """Fit exact tangent Resistance (upper highs) & Support (lower lows) trendlines with zero candle violation."""
+    seg = ks[top_idx:brk_idx]
+    n = len(seg)
+    if n < 14:
+        return None
+    highs = [b[2] for b in seg]
+    lows = [b[3] for b in seg]
+    ch_h = max(highs) - min(lows)
+    if ch_h <= 1e-9:
+        return None
+    tol_viol = ch_h * 0.025  # max tiny wick overshoot allowed
+    tol_touch = ch_h * 0.085  # distance to count as an exact touch
+
+    # Real local swing highs & lows (window radius=2)
+    piv_hi = [0]
+    for k in range(2, n - 1):
+        if highs[k] >= max(highs[max(0, k - 2) : min(n, k + 3)]):
+            if k - piv_hi[-1] >= 3:
+                piv_hi.append(k)
+    piv_lo: list[int] = []
+    for k in range(1, n - 1):
+        if lows[k] <= min(lows[max(0, k - 2) : min(n, k + 3)]):
+            if not piv_lo or k - piv_lo[-1] >= 3:
+                piv_lo.append(k)
+    if len(piv_hi) < 2 or len(piv_lo) < 2:
+        return None
+
+    # 1. Best Upper Resistance Trendline passing through exact swing highs
+    best_res = None
+    for idx_a in range(len(piv_hi)):
+        a = piv_hi[idx_a]
+        if a > 4:
+            continue  # must start near flagpole top
+        for idx_b in range(idx_a + 1, len(piv_hi)):
+            b = piv_hi[idx_b]
+            if b - a < max(5, n // 3):
+                continue
+            slope = (highs[b] - highs[a]) / (b - a)
+            # Flag/Wedge resistance must be flat or downward-sloping
+            if slope > pole_h * 0.008 or slope < -pole_h * 0.06:
+                continue
+            # Strictly tangent: NO candle high inside flag pokes noticeably above resistance
+            viol = max(highs[k] - (highs[a] + slope * (k - a)) for k in range(n))
+            if viol > tol_viol:
+                continue
+            touches = [p for p in piv_hi if abs(highs[p] - (highs[a] + slope * (p - a))) <= tol_touch]
+            if len(touches) < 2:
+                continue
+            # Prefer more touches, wider span, tighter fit
+            r_score = len(touches) * 20.0 + (b - a) * 0.5 - max(0.0, viol) / ch_h * 30.0
+            if best_res is None or r_score > best_res[0]:
+                best_res = (r_score, a, highs[a], slope, touches)
+    if best_res is None:
+        return None
+
+    # 2. Best Lower Support Trendline passing through exact swing lows
+    _, ra, ry0, r_slope, r_touches = best_res
+    best_sup = None
+    for idx_c in range(len(piv_lo)):
+        c = piv_lo[idx_c]
+        for idx_d in range(idx_c + 1, len(piv_lo)):
+            d = piv_lo[idx_d]
+            if d - c < max(5, n // 3):
+                continue
+            slope = (lows[d] - lows[c]) / (d - c)
+            # Roughly parallel or gently converging with resistance
+            if slope > pole_h * 0.015 or slope < -pole_h * 0.06:
+                continue
+            if abs(slope - r_slope) > pole_h * 0.035:
+                continue
+            # Strictly tangent: NO candle low inside flag pokes noticeably below support
+            viol = max((lows[c] + slope * (k - c)) - lows[k] for k in range(1, n))
+            if viol > tol_viol:
+                continue
+            # Support must stay cleanly below Resistance across entire channel
+            gap_start = (ry0 + r_slope * (0 - ra)) - (lows[c] + slope * (0 - c))
+            gap_end = (ry0 + r_slope * (n - ra)) - (lows[c] + slope * (n - c))
+            if gap_start <= ch_h * 0.25 or gap_end <= ch_h * 0.18:
+                continue
+            touches = [p for p in piv_lo if abs(lows[p] - (lows[c] + slope * (p - c))) <= tol_touch]
+            if len(touches) < 2:
+                continue
+            s_score = len(touches) * 20.0 + (d - c) * 0.5 - abs(slope - r_slope) / max(1e-6, pole_h) * 250.0
+            if best_sup is None or s_score > best_sup[0]:
+                best_sup = (s_score, c, lows[c], slope, touches)
+    if best_sup is None:
+        return None
+
+    _, sc, sy0, s_slope, s_touches = best_sup
+    res_at = lambda x: ry0 + r_slope * (x - ra)
+    sup_at = lambda x: sy0 + s_slope * (x - sc)
+
+    # 3. Build alternating real zig-zag swings STRICTLY from touched peaks & troughs
+    events: list[tuple[int, str, float]] = []
+    for p in r_touches:
+        events.append((p, "H", highs[p]))
+    for p in s_touches:
+        events.append((p, "L", lows[p]))
+    events.sort(key=lambda e: e[0])
+
+    # Ensure strictly alternating H -> L -> H -> L starting from H at top_idx (0)
+    swings_rel: list[tuple[int, float]] = [(0, highs[0])]
+    last_kind = "H"
+    for idx_e, kind, price in events:
+        if idx_e == 0:
+            continue
+        if kind != last_kind:
+            swings_rel.append((idx_e, price))
+            last_kind = kind
+        else:
+            # Keep the more extreme peak/trough if consecutive same-side
+            prev_i, prev_p = swings_rel[-1]
+            if (kind == "H" and price > prev_p) or (kind == "L" and price < prev_p):
+                swings_rel[-1] = (idx_e, price)
+    if len(swings_rel) < 4:
+        return None
+    # End zig-zag cleanly at the exact breakout point on Resistance Line
+    entry_val = res_at(n)
+    swings_rel.append((n, entry_val))
+
+    return {
+        "res_start": (top_idx, res_at(0)),
+        "res_end": (brk_idx, entry_val),
+        "sup_start": (top_idx + sc, lows[sc]) if sc <= 3 else (top_idx, sup_at(0)),
+        "sup_end": (brk_idx, sup_at(n)),
+        "entry": entry_val,
+        "swings": [(top_idx + r_i, p) for r_i, p in swings_rel],
+        "res_touches": [(top_idx + p, highs[p]) for p in r_touches],
+        "sup_touches": [(top_idx + p, lows[p]) for p in s_touches],
+        "touch_score": len(r_touches) + len(s_touches),
+    }
+
+
 def _find_best_flag_setup(
     ks: list[tuple[int, float, float, float, float, float]],
     disp_symbol: str,
@@ -92,7 +231,7 @@ def _find_best_flag_setup(
     interval: str,
     min_window_bars: int = 65,
 ) -> tuple[list[tuple[int, float, float, float, float, float]], dict[str, Any]]:
-    min_pct_map = {"1d": 0.06, "4h": 0.03, "1h": 0.018, "15m": 0.010, "5m": 0.006}
+    min_pct_map = {"1d": 0.05, "4h": 0.025, "1h": 0.015, "15m": 0.008, "5m": 0.005}
     min_pct = min_pct_map.get(interval, 0.012)
     if "XAU" in disp_symbol:
         min_pct *= 0.65
@@ -109,7 +248,7 @@ def _find_best_flag_setup(
             bulls = sum(1 for k in ks[i : top_idx + 1] if k[4] >= k[1])
             if bulls / (pole_len + 1) < 0.52:
                 continue
-            for flag_len in range(14, 35):
+            for flag_len in range(14, 34):
                 brk_idx = top_idx + flag_len
                 if brk_idx + 20 >= len(ks):
                     continue
@@ -117,14 +256,22 @@ def _find_best_flag_setup(
                 f_low = min(k[3] for k in flag_bars)
                 f_high = max(k[2] for k in flag_bars)
                 retrace = (p1_high - f_low) / pole_h
-                if not (0.15 <= retrace <= 0.55) or f_high > p1_high * 1.006:
+                if not (0.15 <= retrace <= 0.55) or f_high > p1_high * 1.005:
                     continue
-                res_level = max(k[2] for k in flag_bars[2:])
-                if ks[brk_idx][4] <= res_level:
+                ch = _fit_exact_channel(ks, top_idx, brk_idx, pole_h)
+                if ch is None:
                     continue
-                entry = res_level
+                entry = ch["entry"]
+                # Breakout candle must clearly close ABOVE the sloped resistance line
+                if ks[brk_idx][4] <= entry * 1.0005:
+                    continue
+                # Previous candle must still be below/at resistance line
+                if ks[brk_idx - 1][4] > entry * 1.002:
+                    continue
                 stop = f_low - pole_h * 0.06
                 target = entry + pole_h * 0.78
+                if target <= entry or entry <= stop:
+                    continue
                 hit_idx, stopped = None, False
                 for j in range(brk_idx, min(len(ks), brk_idx + 38)):
                     if ks[j][3] <= stop:
@@ -137,34 +284,31 @@ def _find_best_flag_setup(
                     total_bars = (hit_idx + 8) - max(0, i - 20)
                     if total_bars < min_window_bars:
                         continue
-                    density_bonus = min(20.0, (pole_len + flag_len) * 0.35)
-                    score = (pole_h / p0_low) * 100 - abs(retrace - 0.35) * 35 + density_bonus
+                    density_bonus = min(18.0, (pole_len + flag_len) * 0.30)
+                    touch_bonus = ch["touch_score"] * 12.0
+                    score = (pole_h / p0_low) * 100 - abs(retrace - 0.35) * 30 + density_bonus + touch_bonus
                     if best is None or score > best[0]:
-                        best = (score, i, top_idx, brk_idx, hit_idx, p0_low, p1_high, entry, stop, target, f_low)
+                        best = (score, i, top_idx, brk_idx, hit_idx, p0_low, p1_high, entry, stop, target, ch)
 
     if not best:
         raise RuntimeError(
-            f"Không đủ số cây nến (>={min_window_bars} nến) để tạo mô hình Bullish Flag rõ nét trên {disp_symbol} khung {interval}."
+            f"Không tìm thấy mẫu hình Bullish Flag có đường trendline chạm đúng đỉnh/đáy (>={min_window_bars} nến) trên {disp_symbol} khung {interval}."
         )
 
-    _, i, top_idx, brk_idx, hit_idx, p0_low, p1_high, entry, stop, target, f_low = best
+    _, i, top_idx, brk_idx, hit_idx, p0_low, p1_high, entry, stop, target, ch = best
     w_start = max(0, i - 20)
     w_end = min(len(ks), hit_idx + 8)
     window = ks[w_start:w_end]
 
     pi, ti, bi, hi = i - w_start, top_idx - w_start, brk_idx - w_start, hit_idx - w_start
-    mid2 = ti + max(4, (bi - ti) // 2)
-    mid3 = ti + max(6, int((bi - ti) * 0.78))
-    low1_i = min(range(ti + 1, min(bi, mid2)), key=lambda k: window[k][3])
-    hi1_i = max(range(low1_i, min(bi, mid3 + 1)), key=lambda k: window[k][2])
-    low2_i = min(range(hi1_i, bi), key=lambda k: window[k][3])
-    swings = [
-        (ti, window[ti][2]),
-        (low1_i, window[low1_i][3]),
-        (hi1_i, window[hi1_i][2]),
-        (low2_i, window[low2_i][3]),
-        (bi - 1, entry),
-    ]
+    swings = [(idx_s - w_start, pr) for idx_s, pr in ch["swings"]]
+    res_p0 = (ch["res_start"][0] - w_start, ch["res_start"][1])
+    res_p1 = (ch["res_end"][0] - w_start, ch["res_end"][1])
+    sup_p0 = (ch["sup_start"][0] - w_start, ch["sup_start"][1])
+    sup_p1 = (ch["sup_end"][0] - w_start, ch["sup_end"][1])
+    res_touches = [(idx_t - w_start, pr) for idx_t, pr in ch["res_touches"]]
+    sup_touches = [(idx_t - w_start, pr) for idx_t, pr in ch["sup_touches"]]
+
     rr = (target - entry) / max(1e-6, entry - stop)
     dt_start = datetime.datetime.fromtimestamp(window[pi][0], datetime.timezone.utc).strftime("%d/%m/%Y")
     meta = {
@@ -175,8 +319,10 @@ def _find_best_flag_setup(
         "pole_start": (pi, p0_low),
         "pole_top": (ti, p1_high),
         "flag_swings": swings,
-        "res_line": ((ti, p1_high), (bi - 1, entry)),
-        "sup_line": ((low1_i, window[low1_i][3]), (low2_i if low2_i > low1_i else bi - 1, f_low)),
+        "res_line": (res_p0, res_p1),
+        "sup_line": (sup_p0, sup_p1),
+        "res_touches": res_touches,
+        "sup_touches": sup_touches,
         "breakout_idx": bi,
         "entry_price": entry,
         "stop_price": stop,
