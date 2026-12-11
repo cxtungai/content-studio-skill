@@ -792,18 +792,98 @@ def _find_window_flag_setup(
     return ks, meta
 
 
+def _build_anchored_setup(
+    ks: list[tuple[int, float, float, float, float, float]],
+    disp_symbol: str,
+    exchange: str,
+    interval: str,
+    anchors: dict[str, Any],
+) -> tuple[list[tuple[int, float, float, float, float, float]], dict[str, Any]]:
+    """Build exact chart setup from user-provided trendline anchor dates/prices (matching a reference screenshot)."""
+    times = [c[0] for c in ks]
+
+    def _idx_for(date_str: str) -> int:
+        ts = _parse_date_ts(date_str)
+        return min(range(len(times)), key=lambda k: abs(times[k] - ts))
+
+    def _resolve_pt(pt: list[Any]) -> tuple[int, float]:
+        idx = _idx_for(str(pt[0]))
+        val = pt[1]
+        if isinstance(val, (int, float)):
+            return (idx, float(val))
+        mode = str(val).lower()
+        if mode == "high":
+            return (idx, ks[idx][2])
+        if mode == "low":
+            return (idx, ks[idx][3])
+        if mode == "open":
+            return (idx, ks[idx][1])
+        return (idx, ks[idx][4])
+
+    p0_i, p0_pr = _resolve_pt(anchors["pole_start"])
+    p1_i, p1_pr = _resolve_pt(anchors["pole_top"])
+    r_a_i, r_a_pr = _resolve_pt(anchors["res_anchors"][0])
+    r_b_i, r_b_pr = _resolve_pt(anchors["res_anchors"][1])
+    s_a_i, s_a_pr = _resolve_pt(anchors["sup_anchors"][0])
+    s_b_i, s_b_pr = _resolve_pt(anchors["sup_anchors"][1])
+    bi = _idx_for(str(anchors["breakout_date"]))
+
+    r_slope = (r_b_pr - r_a_pr) / max(1, r_b_i - r_a_i)
+    s_slope = (s_b_pr - s_a_pr) / max(1, s_b_i - s_a_i)
+    res_at = lambda x: r_a_pr + r_slope * (x - r_a_i)
+    sup_at = lambda x: s_a_pr + s_slope * (x - s_a_i)
+
+    res_line = ((p1_i, res_at(p1_i)), (bi, res_at(bi)))
+    sup_line = ((p1_i, sup_at(p1_i)), (bi, sup_at(bi)))
+    entry = float(anchors["entry_price"]) if "entry_price" in anchors else res_at(bi)
+    stop = float(anchors["stop_price"]) if "stop_price" in anchors else sup_at(bi)
+    target = float(anchors["target_price"]) if "target_price" in anchors else entry + (p1_pr - p0_pr) * 0.85
+    hi = next((j for j in range(bi, len(ks)) if ks[j][2] >= target), len(ks) - 1)
+
+    swings = [_resolve_pt(pt) for pt in anchors.get("swings", [])]
+    if not swings:
+        swings = [(p1_i, p1_pr), (s_a_i, s_a_pr), (r_b_i, r_b_pr), (s_b_i, s_b_pr), (bi, entry)]
+
+    rr = (target - entry) / max(1e-6, entry - stop)
+    dt_start = datetime.datetime.fromtimestamp(ks[0][0], datetime.timezone.utc).strftime("%d/%m/%Y")
+    dt_end = datetime.datetime.fromtimestamp(ks[-1][0], datetime.timezone.utc).strftime("%d/%m/%Y")
+    meta = {
+        "symbol": disp_symbol,
+        "interval": interval,
+        "exchange": exchange,
+        "date_label": f"{dt_start} – {dt_end}",
+        "pole_start": (p0_i, p0_pr),
+        "pole_top": (p1_i, p1_pr),
+        "flag_swings": swings,
+        "res_line": res_line,
+        "sup_line": sup_line,
+        "breakout_idx": bi,
+        "entry_price": entry,
+        "stop_price": stop,
+        "target_price": target,
+        "target_hit_idx": hi,
+        "rr_ratio": rr,
+        "pole_pct": (p1_pr - p0_pr) / max(1e-6, p0_pr) * 100.0,
+        "candle_count": len(ks),
+    }
+    return ks, meta
+
+
 def _select_best_timeframe_setup(
     symbol: str,
     interval: str = "auto",
     min_window_bars: int = 65,
     start_date: str = "",
     end_date: str = "",
+    anchors: dict[str, Any] | None = None,
 ) -> tuple[list[tuple[int, float, float, float, float, float]], dict[str, Any]]:
     """Try the requested timeframe first; if too few candles form a clean pattern, step down (1d -> 4h -> 1h -> 15m -> 5m)."""
     req = interval.lower().strip()
     if start_date and end_date:
         tf = "1d" if req == "auto" else req
         ks, disp_sym, exchange = _fetch_real_ohlcv(symbol=symbol, interval=tf, start_date=start_date, end_date=end_date)
+        if anchors:
+            return _build_anchored_setup(ks, disp_sym, exchange, tf, anchors)
         return _find_window_flag_setup(ks, disp_sym, exchange, tf)
 
     if req == "auto":
@@ -837,11 +917,12 @@ def render_chart_replay(
     bullets: list[str] | None = None,
     start_date: str = "",
     end_date: str = "",
+    anchors: dict[str, Any] | None = None,
     width: int = 1080,
     height: int = 1920,
     fps: int = 30,
 ) -> Path:
-    window, meta = _select_best_timeframe_setup(symbol=symbol, interval=interval, start_date=start_date, end_date=end_date)
+    window, meta = _select_best_timeframe_setup(symbol=symbol, interval=interval, start_date=start_date, end_date=end_date, anchors=anchors)
     if not title:
         title = f"{meta['symbol']} ({meta['interval'].upper()}) • CỜ TĂNG +{meta['pole_pct']:.1f}%"
     if bullets is None:
@@ -1052,6 +1133,7 @@ def main() -> int:
     parser.add_argument("--interval", default="auto", help="Timeframe: auto, 1d, 4h, 1h, 15m, 5m (auto steps down if too few candles)")
     parser.add_argument("--start-date", default="", help="Optional start date (YYYY-MM-DD or DD/MM/YYYY), e.g. 2024-01-23")
     parser.add_argument("--end-date", default="", help="Optional end date (YYYY-MM-DD or DD/MM/YYYY), e.g. 2024-11-30")
+    parser.add_argument("--anchors-json", default="", help="Optional JSON file with exact trendline anchor dates/prices matching user's reference screenshot")
     parser.add_argument("--theme", choices=["tradingview_light", "dark_neon"], default="tradingview_light")
     parser.add_argument("--title", default="", help="Optional custom title")
     parser.add_argument("--knowledge", default="", help="Optional /tmp/cs_knowledge.json from read_secondbrain.py")
@@ -1066,6 +1148,10 @@ def main() -> int:
         if blocks:
             bullets = [f"{b.get('id', '')}: {b.get('claim', '')}" for b in blocks[:4]]
 
+    anchors = None
+    if args.anchors_json:
+        anchors = json.loads(Path(args.anchors_json).expanduser().resolve().read_text(encoding="utf-8"))
+
     out_path = render_chart_replay(
         Path(args.out).expanduser().resolve(),
         symbol=args.symbol,
@@ -1075,6 +1161,7 @@ def main() -> int:
         bullets=bullets,
         start_date=args.start_date,
         end_date=args.end_date,
+        anchors=anchors,
         fps=args.fps,
     )
     print(f"OK rendered genuine TradingView chart_replay ({args.symbol} {args.interval}, {args.theme}) -> {out_path}")
