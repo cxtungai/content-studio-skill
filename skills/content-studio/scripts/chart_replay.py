@@ -50,15 +50,34 @@ _TF_LADDER = ["1d", "4h", "1h", "15m", "5m"]
 _YF_RANGES = {"1d": "2y", "1h": "60d", "15m": "60d", "5m": "30d"}
 
 
-def _fetch_real_ohlcv(symbol: str = "BTCUSDT", interval: str = "15m") -> tuple[list[tuple[int, float, float, float, float, float]], str, str]:
+def _parse_date_ts(date_str: str, end_of_day: bool = False) -> int:
+    """Parse YYYY-MM-DD or DD/MM/YYYY into UTC epoch seconds."""
+    s = date_str.strip()
+    fmt = "%d/%m/%Y" if "/" in s else "%Y-%m-%d"
+    dt = datetime.datetime.strptime(s, fmt).replace(tzinfo=datetime.timezone.utc)
+    if end_of_day:
+        dt += datetime.timedelta(hours=23, minutes=59, seconds=59)
+    return int(dt.timestamp())
+
+
+def _fetch_real_ohlcv(
+    symbol: str = "BTCUSDT",
+    interval: str = "15m",
+    start_date: str = "",
+    end_date: str = "",
+) -> tuple[list[tuple[int, float, float, float, float, float]], str, str]:
     """Fetch real OHLCV candles from Binance (crypto) or Yahoo Finance (XAUUSD / stocks)."""
     sym = symbol.upper().replace("/", "")
     if sym in ("XAUUSD", "GOLD", "GC=F"):
         yf_sym = "GC=F"
         if interval not in _YF_RANGES:
             raise ValueError(f"Yahoo Finance không hỗ trợ khung {interval} cho {yf_sym}")
-        rng = _YF_RANGES[interval]
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{yf_sym}?range={rng}&interval={interval}"
+        if start_date and end_date:
+            p1, p2 = _parse_date_ts(start_date), _parse_date_ts(end_date, end_of_day=True)
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{yf_sym}?period1={p1}&period2={p2}&interval={interval}"
+        else:
+            rng = _YF_RANGES[interval]
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{yf_sym}?range={rng}&interval={interval}"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         yj = json.loads(urllib.request.urlopen(req, timeout=15).read().decode())["chart"]["result"][0]
         ts = yj["timestamp"]
@@ -77,7 +96,12 @@ def _fetch_real_ohlcv(symbol: str = "BTCUSDT", interval: str = "15m") -> tuple[l
                 dedup.append(row)
         return dedup, "XAU/USD", "COMEX / TRADINGVIEW"
 
-    url = f"https://data-api.binance.vision/api/v3/klines?symbol={sym}&interval={interval}&limit=1000"
+    if start_date and end_date:
+        t1_ms = _parse_date_ts(start_date) * 1000
+        t2_ms = _parse_date_ts(end_date, end_of_day=True) * 1000
+        url = f"https://data-api.binance.vision/api/v3/klines?symbol={sym}&interval={interval}&startTime={t1_ms}&endTime={t2_ms}&limit=1000"
+    else:
+        url = f"https://data-api.binance.vision/api/v3/klines?symbol={sym}&interval={interval}&limit=1000"
     req = urllib.request.Request(url, headers={"User-Agent": "content-studio-skill/3.2"})
     raw = json.loads(urllib.request.urlopen(req, timeout=15).read().decode())
     ks = [(int(r[0]) // 1000, float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[5])) for r in raw]
@@ -700,13 +724,88 @@ def _synth_electronic_beat(out_wav: Path, duration: float = 24.0, drop_time: flo
         wf.writeframes(pcm.tobytes())
 
 
+def _find_window_flag_setup(
+    ks: list[tuple[int, float, float, float, float, float]],
+    disp_symbol: str,
+    exchange: str,
+    interval: str,
+) -> tuple[list[tuple[int, float, float, float, float, float]], dict[str, Any]]:
+    """Fit the macro Bullish Flag / Channel across a user-specified date window (e.g. BTC 23/01/2024 - 30/11/2024)."""
+    n = len(ks)
+    if n < 40:
+        raise RuntimeError(f"Khoảng thời gian chỉ có {n} nến — cần ít nhất 40 nến để vẽ mô hình.")
+    # Major pole start in first 18% and major pole peak in first 38%
+    pi = min(range(0, max(5, int(n * 0.18))), key=lambda k: ks[k][3])
+    ti = max(range(pi + 5, max(pi + 10, int(n * 0.38))), key=lambda k: ks[k][2])
+    p0_low, p1_high = ks[pi][3], ks[ti][2]
+    pole_h = p1_high - p0_low
+
+    # Scan breakout index in 55%..90% of window for exact tangent channel fit
+    best = None
+    for brk_idx in range(int(n * 0.55), int(n * 0.90)):
+        ch = _fit_exact_channel(ks, ti, brk_idx, pole_h)
+        if ch is None:
+            continue
+        entry = ch["entry"]
+        if ks[brk_idx][4] <= entry:
+            continue
+        f_low = min(b[3] for b in ks[ti + 1 : brk_idx])
+        stop = max(f_low, min(b[3] for b in ks[max(ti + 1, brk_idx - 25) : brk_idx]) - pole_h * 0.03)
+        post_max = max(b[2] for b in ks[brk_idx:])
+        target = min(post_max * 0.985, entry + pole_h * 0.85)
+        if target <= entry * 1.05:
+            continue
+        hit_idx = next((j for j in range(brk_idx, n) if ks[j][2] >= target), n - 1)
+        score = ch["touch_score"] * 25.0 + (brk_idx - ti) * 0.4 + (target - entry) / max(1e-6, entry - stop) * 15.0
+        if best is None or score > best[0]:
+            best = (score, brk_idx, hit_idx, entry, stop, target, ch)
+
+    if best is None:
+        # Fallback to standard scanner on the fetched window
+        return _find_best_flag_setup(ks, disp_symbol, exchange, interval, min_window_bars=min(65, n))
+
+    _, bi, hi, entry, stop, target, ch = best
+    rr = (target - entry) / max(1e-6, entry - stop)
+    dt_start = datetime.datetime.fromtimestamp(ks[0][0], datetime.timezone.utc).strftime("%d/%m/%Y")
+    dt_end = datetime.datetime.fromtimestamp(ks[-1][0], datetime.timezone.utc).strftime("%d/%m/%Y")
+    meta = {
+        "symbol": disp_symbol,
+        "interval": interval,
+        "exchange": exchange,
+        "date_label": f"{dt_start} – {dt_end}",
+        "pole_start": (pi, p0_low),
+        "pole_top": (ti, p1_high),
+        "flag_swings": ch["swings"],
+        "res_line": (ch["res_start"], ch["res_end"]),
+        "sup_line": (ch["sup_start"], ch["sup_end"]),
+        "res_touches": ch["res_touches"],
+        "sup_touches": ch["sup_touches"],
+        "breakout_idx": bi,
+        "entry_price": entry,
+        "stop_price": stop,
+        "target_price": target,
+        "target_hit_idx": hi,
+        "rr_ratio": rr,
+        "pole_pct": (p1_high - p0_low) / p0_low * 100.0,
+        "candle_count": n,
+    }
+    return ks, meta
+
+
 def _select_best_timeframe_setup(
     symbol: str,
     interval: str = "auto",
     min_window_bars: int = 65,
+    start_date: str = "",
+    end_date: str = "",
 ) -> tuple[list[tuple[int, float, float, float, float, float]], dict[str, Any]]:
     """Try the requested timeframe first; if too few candles form a clean pattern, step down (1d -> 4h -> 1h -> 15m -> 5m)."""
     req = interval.lower().strip()
+    if start_date and end_date:
+        tf = "1d" if req == "auto" else req
+        ks, disp_sym, exchange = _fetch_real_ohlcv(symbol=symbol, interval=tf, start_date=start_date, end_date=end_date)
+        return _find_window_flag_setup(ks, disp_sym, exchange, tf)
+
     if req == "auto":
         candidates = ["1h", "15m", "5m"]
     elif req in _TF_LADDER:
@@ -736,11 +835,13 @@ def render_chart_replay(
     theme: str = "tradingview_light",
     title: str = "",
     bullets: list[str] | None = None,
+    start_date: str = "",
+    end_date: str = "",
     width: int = 1080,
     height: int = 1920,
     fps: int = 30,
 ) -> Path:
-    window, meta = _select_best_timeframe_setup(symbol=symbol, interval=interval)
+    window, meta = _select_best_timeframe_setup(symbol=symbol, interval=interval, start_date=start_date, end_date=end_date)
     if not title:
         title = f"{meta['symbol']} ({meta['interval'].upper()}) • CỜ TĂNG +{meta['pole_pct']:.1f}%"
     if bullets is None:
@@ -949,6 +1050,8 @@ def main() -> int:
     parser.add_argument("--out", required=True, help="Output MP4 path")
     parser.add_argument("--symbol", default="BTCUSDT", help="Symbol: BTCUSDT, XAUUSD, ETHUSDT, SOLUSDT")
     parser.add_argument("--interval", default="auto", help="Timeframe: auto, 1d, 4h, 1h, 15m, 5m (auto steps down if too few candles)")
+    parser.add_argument("--start-date", default="", help="Optional start date (YYYY-MM-DD or DD/MM/YYYY), e.g. 2024-01-23")
+    parser.add_argument("--end-date", default="", help="Optional end date (YYYY-MM-DD or DD/MM/YYYY), e.g. 2024-11-30")
     parser.add_argument("--theme", choices=["tradingview_light", "dark_neon"], default="tradingview_light")
     parser.add_argument("--title", default="", help="Optional custom title")
     parser.add_argument("--knowledge", default="", help="Optional /tmp/cs_knowledge.json from read_secondbrain.py")
@@ -970,6 +1073,8 @@ def main() -> int:
         theme=args.theme,
         title=args.title,
         bullets=bullets,
+        start_date=args.start_date,
+        end_date=args.end_date,
         fps=args.fps,
     )
     print(f"OK rendered genuine TradingView chart_replay ({args.symbol} {args.interval}, {args.theme}) -> {out_path}")
