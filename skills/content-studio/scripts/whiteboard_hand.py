@@ -119,6 +119,10 @@ def _find_vietnamese_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.Image
         "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/tahomabd.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
     ]
     for path in candidates:
         if Path(path).exists():

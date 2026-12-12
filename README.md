@@ -6,13 +6,37 @@ Bộ **Agent Skill độc lập** đọc tri thức đã duyệt (`verified`) t�
 2. **Dựng Video Whiteboard Hand-Draw 9:16 & 16:9** (`generate_script_grok.py` + `render_video.py`): Bàn tay vẽ dần từng nét khớp 1-1 lời đọc (`8–12 giây/cảnh`), chuyển cảnh mượt tan nền trắng, lồng tiếng Việt Edge TTS.
 3. **Gửi duyệt & Auto-Post đa nền tảng** (`notify_telegram.py` + `publish_social.py`): Hỗ trợ đăng **Bài viết chữ**, **Bài viết ảnh/carousel** và **Video MP4** qua Upload-Post (TikTok, YouTube, Instagram, Facebook, X, Threads, LinkedIn) với **khóa duyệt bắt buộc `--confirm`** (không có `--confirm` chỉ chạy `DRY_RUN` xem trước).
 
-## Cài đặt nhanh
+## Cài đặt 1 chạm (Windows & Ubuntu VPS)
 
+### Windows (Máy cá nhân & Windows Server)
+1. Cài sẵn [Python 3.10+](https://www.python.org/downloads/) *(nhớ tick **Add Python to PATH**)* và [Git](https://git-scm.com/downloads/win).
+2. Tải repo này về rồi bấm đúp **`install_windows.bat`** (tự cài FFmpeg qua `winget`, tạo `.venv`, cài thư viện và tải Chromium cho TradingView Chart Replay).
+
+### Ubuntu / Linux VPS
 ```bash
-pip install -r requirements.txt
-bash install.sh
+git clone https://github.com/cxtungai/content-studio-skill.git
+cd content-studio-skill
+bash install_ubuntu.sh
+```
+
+### Chạy thử video Chart Replay (0đ API)
+```bash
+# Ubuntu / macOS:
+.venv/bin/python skills/content-studio/scripts/chart_replay.py \
+  --pattern wyckoff_accumulation --theme dark_neon --music mortals_funk \
+  --out output/wyckoff_9x16.mp4
+
+# Windows (CMD / PowerShell):
+.venv\Scripts\python.exe skills\content-studio\scripts\chart_replay.py ^
+  --pattern wyckoff_accumulation --theme dark_neon --music mortals_funk ^
+  --out output\wyckoff_9x16.mp4
+```
+
+### Biến môi trường tùy chọn (chỉ cần khi viết bài social / gửi Telegram / auto-post)
+```bash
 export SECONDBRAIN_DIR="/duong/dan/toi/SecondBrain"
-export XAI_API_KEY="xai-..."              # Grok mặc định (kịch bản + bài social + ảnh grok-imagine-image)
+export XAI_API_KEY="xai-..."              # Grok (kịch bản + bài social + ảnh grok-imagine-image)
+export TELEGRAM_BOT_TOKEN="..."           # Gửi bản nháp duyệt qua Telegram
 export UPLOAD_POST_API_KEY="..."          # Đăng đa kênh khi bạn xác nhận --confirm
 ```
 

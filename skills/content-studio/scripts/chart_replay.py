@@ -23,16 +23,35 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-FONT_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+_FONT_BOLD_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    "C:/Windows/Fonts/segoeuib.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
+    "C:/Windows/Fonts/tahomabd.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+]
+_FONT_REG_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "C:/Windows/Fonts/segoeui.ttf",
+    "C:/Windows/Fonts/arial.ttf",
+    "C:/Windows/Fonts/tahoma.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+]
 
 
 def _font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
-    path = FONT_BOLD if bold else FONT_REG
-    try:
-        return ImageFont.truetype(path, size)
-    except Exception:
-        return ImageFont.load_default()
+    candidates = _FONT_BOLD_CANDIDATES if bold else _FONT_REG_CANDIDATES
+    for path in candidates:
+        if Path(path).exists():
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
 
 
 def _ease_in_out(t: float) -> float:
@@ -989,7 +1008,7 @@ def _prepare_synced_music(
     if not spec or spec.lower() == "synth":
         return False
 
-    cache_dir = Path("/tmp/chart_replay_music_cache")
+    cache_dir = Path(tempfile.gettempdir()) / "chart_replay_music_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     src_audio: Path | None = None
     label = spec
