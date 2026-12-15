@@ -743,9 +743,35 @@ def _draw_knowledge_card(
 
 
 def _draw_cursor(canvas: np.ndarray, x: int, y: int) -> None:
-    pts = np.array([[x, y], [x, y + 32], [x + 9, y + 25], [x + 16, y + 38], [x + 22, y + 35], [x + 15, y + 22], [x + 25, y + 22]], dtype=np.int32)
-    cv2.fillPoly(canvas, [pts], (255, 255, 255))
-    cv2.polylines(canvas, [pts], True, (15, 23, 42), 2, cv2.LINE_AA)
+    """Draw a stylish glowing trader stylus/pen with its tip anchored precisely at (x, y)."""
+    # Soft glowing ink spark right at the nib (x, y)
+    ov = canvas.copy()
+    cv2.circle(ov, (x, y), 14, (80, 225, 255), -1, cv2.LINE_AA)
+    cv2.addWeighted(ov, 0.35, canvas, 0.65, 0, canvas)
+    cv2.circle(canvas, (x, y), 4, (255, 255, 255), -1, cv2.LINE_AA)
+
+    # Tilted pen geometry pointing down-left to (x, y)
+    # Nib cone (silver-gold tip)
+    nib = np.array([[x, y], [x + 12, y - 5], [x + 5, y - 12]], dtype=np.int32)
+    cv2.fillPoly(canvas, [nib], (235, 240, 248))
+    cv2.polylines(canvas, [nib], True, (30, 41, 59), 1, cv2.LINE_AA)
+
+    # Gold metallic collar
+    collar = np.array([[x + 12, y - 5], [x + 18, y - 11], [x + 11, y - 18], [x + 5, y - 12]], dtype=np.int32)
+    cv2.fillPoly(canvas, [collar], (65, 200, 255))
+    cv2.polylines(canvas, [collar], True, (30, 41, 59), 1, cv2.LINE_AA)
+
+    # Sleek cobalt-blue pen barrel
+    barrel = np.array([[x + 18, y - 11], [x + 48, y - 41], [x + 39, y - 50], [x + 9, y - 20]], dtype=np.int32)
+    cv2.fillPoly(canvas, [barrel], (235, 130, 45))  # BGR: vibrant blue-indigo
+    cv2.polylines(canvas, [barrel], True, (245, 250, 255), 2, cv2.LINE_AA)
+    # Crisp specular highlight along barrel
+    cv2.line(canvas, (x + 16, y - 19), (x + 41, y - 44), (255, 220, 150), 2, cv2.LINE_AA)
+
+    # Vibrant coral-pink top cap / eraser
+    cap = np.array([[x + 48, y - 41], [x + 56, y - 49], [x + 47, y - 58], [x + 39, y - 50]], dtype=np.int32)
+    cv2.fillPoly(canvas, [cap], (155, 85, 245))  # BGR: neon coral-pink
+    cv2.polylines(canvas, [cap], True, (245, 250, 255), 1, cv2.LINE_AA)
 
 
 def _draw_dashed_line(canvas: np.ndarray, p1: tuple[int, int], p2: tuple[int, int], color: tuple[int, int, int], thickness: int = 4, dash: int = 14, gap: int = 10, progress: float = 1.0) -> tuple[int, int]:
@@ -991,6 +1017,7 @@ def _build_anchored_setup(
         "neckline": neckline,
         "event_labels": event_labels,
         "card_sections": card_sections,
+        "draw_pole": bool(anchors.get("draw_pole", False)),
         "breakout_idx": bi,
         "entry_price": entry,
         "stop_price": stop,
@@ -1164,7 +1191,8 @@ def _mix_point_sfx(
             out[m] += bell * 0.42
         return out
 
-    _add(pole_end, _pop(660.0), gain=0.56)
+    if pole_end > 0:
+        _add(pole_end, _pop(660.0), gain=0.56)
     total_s = max(1, swing_count - 1)
     for si in range(total_s):
         t_pt = swings_start + ((si + 1) / total_s) * swings_dur
@@ -1522,13 +1550,16 @@ def render_chart_replay(
         print(f"[music] Không tải được nhạc '{music}' ({exc}) -> chuyển về beat điện tử tích hợp.")
     if not music_ok:
         _synth_electronic_beat(wav_path, duration=duration, drop_time=drop_t)
+    draw_pole = bool(meta.get("draw_pole", True))
+    swings_start = 2.8 if draw_pole else 0.6
+    swings_dur = 4.6 if draw_pole else 6.8
     if enable_sfx:
         _mix_point_sfx(
             wav_path,
             swing_count=len(swings_xy),
-            pole_end=2.8,
-            swings_start=2.8,
-            swings_dur=4.6,
+            pole_end=2.8 if draw_pole else -1.0,
+            swings_start=swings_start,
+            swings_dur=swings_dur,
             channel_t=7.4,
             neckline_t=8.4,
             entry_t=11.0,
@@ -1545,9 +1576,10 @@ def render_chart_replay(
     max_card_w, max_card_h = 1012, 1260
     full_card_w = max_card_w
     full_card_h = int(round(full_card_w * CH / CW))
-    # Persistent smoothed camera state so every transition between lines & phases glides silkily
-    sm_cam_x = max(560.0, min(CW - 560.0, float(pole_p0[0])))
-    sm_cam_y = max(520.0, min(CH - 520.0, float(pole_p0[1])))
+    # Persistent smoothed camera state starting cleanly at the first active stroke point
+    init_pt = pole_p0 if draw_pole else swings_xy[0]
+    sm_cam_x = max(560.0, min(CW - 560.0, float(init_pt[0])))
+    sm_cam_y = max(520.0, min(CH - 520.0, float(init_pt[1])))
     sm_src_w = 1120.0
     sm_card_h = float(max_card_h)
     sm_tilt = 0.0
@@ -1570,19 +1602,19 @@ def render_chart_replay(
         sup_col = (45, 95, 200) if is_light else (70, 195, 235)
         neck_col = (210, 100, 15) if is_light else (55, 195, 255)  # BGR: bright amber-gold on dark!
 
-        # Phase 1 (0.5s–2.8s): Flagpole (secondary context — clean thin dashed line)
-        if t >= 0.5:
+        # Phase 1 (optional Flagpole — skipped when draw_pole=False so pattern swings start seamlessly on beat)
+        if draw_pole and t >= 0.5:
             p = _ease_in_out((t - 0.5) / 2.3)
             cx, cy = _draw_dashed_line(chart, pole_p0, pole_p1, pole_col, thickness=2, dash=12, gap=9, progress=p)
             if t < 2.8:
                 cursor_pos = (cx, cy)
 
-        # Phase 2 (2.8s–7.4s): Zig-zag swings (per-segment smoothstep easing for slow, readable connections!)
-        if t >= 2.8:
+        # Phase 2: Zig-zag swings (per-segment smoothstep easing for slow, readable connections!)
+        if t >= swings_start:
             total_s = max(1, len(swings_xy) - 1)
-            seg_dur = 4.6 / total_s
+            seg_dur = swings_dur / total_s
             for si in range(total_s):
-                seg_t0 = 2.8 + si * seg_dur
+                seg_t0 = swings_start + si * seg_dur
                 if t >= seg_t0:
                     raw_p = min(1.0, (t - seg_t0) / seg_dur)
                     seg_p = _ease_in_out(raw_p)
@@ -1625,9 +1657,11 @@ def render_chart_replay(
                 cv2.putText(chart, lbl_nk, (lx, ly), cv2.FONT_HERSHEY_DUPLEX, 0.62, neck_col, 2, cv2.LINE_AA)
 
         # Structural event badges (L.SHOULDER, HEAD, R.SHOULDER, RETEST / Wyckoff events) synced smoothly to swing phase
-        if event_labels_xy and t >= 3.3:
+        ev_start = swings_start + 0.65
+        ev_span = max(2.0, swings_dur - 0.9)
+        if event_labels_xy and t >= ev_start:
             n_ev = len(event_labels_xy)
-            ev_prog = _ease_in_out((t - 3.3) / 4.0) * n_ev
+            ev_prog = _ease_in_out((t - ev_start) / ev_span) * n_ev
             for ei, ((ex, ey), lbl, pos) in enumerate(event_labels_xy):
                 if ev_prog >= ei:
                     is_spring = "SPRING" in lbl.upper() or "HEAD" in lbl.upper()
