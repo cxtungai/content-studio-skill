@@ -548,6 +548,11 @@ def _render_tradingview_snapshots(
             tuple(page.evaluate(f"window.getCoord({meta['sup_line'][0][0]}, {meta['sup_line'][0][1]})")),
             tuple(page.evaluate(f"window.getCoord({meta['sup_line'][1][0]}, {meta['sup_line'][1][1]})")),
         )
+        if meta.get("neckline"):
+            coords["neckline"] = (
+                tuple(page.evaluate(f"window.getCoord({meta['neckline'][0][0]}, {meta['neckline'][0][1]})")),
+                tuple(page.evaluate(f"window.getCoord({meta['neckline'][1][0]}, {meta['neckline'][1][1]})")),
+            )
         coords["entry_xy"] = tuple(page.evaluate(f"window.getCoord({meta['breakout_idx'] - 0.5}, {meta['entry_price']})"))
         coords["stop_xy"] = tuple(page.evaluate(f"window.getCoord({meta['breakout_idx'] - 0.5}, {meta['stop_price']})"))
         coords["target_xy"] = tuple(page.evaluate(f"window.getCoord({meta['target_hit_idx']}, {meta['target_price']})"))
@@ -868,6 +873,17 @@ def _build_anchored_setup(
     if not swings:
         swings = [(p1_i, p1_pr), (s_a_i, s_a_pr), (r_b_i, r_b_pr), (s_b_i, s_b_pr), (bi, entry)]
 
+    neckline = None
+    if anchors.get("neckline") and len(anchors["neckline"]) == 2:
+        n0 = _resolve_pt(anchors["neckline"][0])
+        n1 = _resolve_pt(anchors["neckline"][1])
+        neckline = (n0, n1)
+
+    event_labels = []
+    for ev in anchors.get("event_labels", []):
+        ei, epr = _resolve_pt(ev[:2])
+        event_labels.append((ei, epr, str(ev[2]), str(ev[3]) if len(ev) > 3 else "below"))
+
     rr = (target - entry) / max(1e-6, entry - stop)
     dt_start = datetime.datetime.fromtimestamp(ks[0][0], datetime.timezone.utc).strftime("%d/%m/%Y")
     dt_end = datetime.datetime.fromtimestamp(ks[-1][0], datetime.timezone.utc).strftime("%d/%m/%Y")
@@ -876,11 +892,14 @@ def _build_anchored_setup(
         "interval": interval,
         "exchange": exchange,
         "date_label": f"{dt_start} – {dt_end}",
+        "pattern_name": str(anchors.get("pattern_name") or "MÔ HÌNH CỜ TĂNG • BULLISH FLAG"),
         "pole_start": (p0_i, p0_pr),
         "pole_top": (p1_i, p1_pr),
         "flag_swings": swings,
         "res_line": res_line,
         "sup_line": sup_line,
+        "neckline": neckline,
+        "event_labels": event_labels,
         "breakout_idx": bi,
         "entry_price": entry,
         "stop_price": stop,
@@ -933,6 +952,14 @@ def _select_best_timeframe_setup(
 
 
 HOT_MUSIC_PRESETS: dict[str, tuple[str, str]] = {
+    "vn_tai_sinh": (
+        "https://soundcloud.com/hao-music-alp/tai-sinh-remix-tiktok-hao",
+        "Tái Sinh Remix TikTok - Hao Remix (Trending VN)",
+    ),
+    "vn_cat_doi": (
+        "https://soundcloud.com/tangduytan-music/c-t-i-n-i-s-u-remix-795929216",
+        "Cắt Đôi Nỗi Sầu Remix - Tăng Duy Tân (Trending VN)",
+    ),
     "mortals_funk": (
         "https://soundcloud.com/nocopyrightsounds/lxngvx-warriyo-mortals-funk-remix-ncs-release",
         "LXNGVX, Warriyo - Mortals Funk Remix (Viral Phonk/Funk)",
@@ -954,6 +981,110 @@ HOT_MUSIC_PRESETS: dict[str, tuple[str, str]] = {
         "ANGELPLAYA - DANGEROUS (Hard Phonk Drop)",
     ),
 }
+
+
+def _mix_point_sfx(
+    wav_path: Path,
+    swing_count: int,
+    drop_time: float = 16.0,
+    target_time: float = 20.0,
+) -> None:
+    """Mix crisp point-synced SFX (pivot pops, whoosh, Entry lock-in, Breakout boom, Target victory chime)."""
+    with wave.open(str(wav_path), "rb") as wf:
+        sr = wf.getframerate()
+        nch = wf.getnchannels()
+        raw = wf.readframes(wf.getnframes())
+    audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if nch == 2:
+        audio = audio.reshape(-1, 2)
+    else:
+        audio = np.stack([audio, audio], axis=1)
+    n_samples = audio.shape[0]
+    sfx = np.zeros_like(audio)
+    duck = np.ones(n_samples, dtype=np.float32)
+    rng = np.random.default_rng(77)
+
+    def _add(t_sec: float, mono: np.ndarray, gain: float = 0.55, duck_amt: float = 0.0) -> None:
+        i0 = int(round(t_sec * sr))
+        if i0 < 0 or i0 >= n_samples:
+            return
+        i1 = min(n_samples, i0 + len(mono))
+        seg = mono[: i1 - i0] * gain
+        sfx[i0:i1, 0] += seg
+        sfx[i0:i1, 1] += seg
+        if duck_amt > 0:
+            env = np.linspace(1.0 - duck_amt, 1.0, i1 - i0, dtype=np.float32)
+            duck[i0:i1] = np.minimum(duck[i0:i1], env)
+
+    def _pop(freq: float, dur: float = 0.14) -> np.ndarray:
+        t = np.linspace(0, dur, int(sr * dur), endpoint=False, dtype=np.float32)
+        f = freq * (1.0 + 0.55 * np.exp(-t * 45.0))
+        sig = np.sin(2.0 * np.pi * np.cumsum(f) / sr) * np.exp(-t * 28.0)
+        sig += 0.35 * np.sin(2.0 * np.pi * freq * 2.0 * t) * np.exp(-t * 42.0)
+        return sig
+
+    def _whoosh(dur: float = 0.38, up: bool = True) -> np.ndarray:
+        n = int(sr * dur)
+        t = np.linspace(0, dur, n, endpoint=False, dtype=np.float32)
+        noise = rng.normal(0.0, 1.0, n).astype(np.float32)
+        f0, f1 = (260.0, 1400.0) if up else (1200.0, 280.0)
+        f = np.linspace(f0, f1, n, dtype=np.float32)
+        env = np.sin(np.pi * t / dur) ** 1.4
+        tone = np.sin(2.0 * np.pi * np.cumsum(f) / sr) * 0.45
+        air = np.convolve(noise, np.ones(16, dtype=np.float32) / 16.0, mode="same") * 0.55
+        return (tone + air) * env
+
+    def _entry_ping() -> np.ndarray:
+        dur = 0.42
+        t = np.linspace(0, dur, int(sr * dur), endpoint=False, dtype=np.float32)
+        p1 = np.sin(2 * np.pi * 880.0 * t) * np.exp(-t * 18.0)
+        p2 = np.where(t >= 0.08, np.sin(2 * np.pi * 1318.5 * (t - 0.08)) * np.exp(-(t - 0.08) * 14.0), 0.0)
+        sub_f = 130.0 * np.exp(-t * 18.0) + 52.0
+        sub = np.sin(2 * np.pi * np.cumsum(sub_f) / sr) * np.exp(-t * 10.0) * 0.75
+        return 0.55 * p1 + 0.65 * p2 + sub
+
+    def _breakout_boom() -> np.ndarray:
+        dur = 0.75
+        t = np.linspace(0, dur, int(sr * dur), endpoint=False, dtype=np.float32)
+        sub_f = 160.0 * np.exp(-t * 14.0) + 42.0
+        boom = np.sin(2 * np.pi * np.cumsum(sub_f) / sr) * np.exp(-t * 4.2)
+        punch = np.sin(2 * np.pi * 520.0 * t) * np.exp(-t * 35.0) * 0.5
+        return boom * 0.95 + punch
+
+    def _target_chime() -> np.ndarray:
+        dur = 1.05
+        t = np.linspace(0, dur, int(sr * dur), endpoint=False, dtype=np.float32)
+        out = np.zeros_like(t)
+        notes = [(0.00, 1046.5), (0.07, 1318.5), (0.14, 1568.0), (0.22, 2093.0)]
+        for st, fq in notes:
+            m = t >= st
+            dt = t[m] - st
+            bell = (np.sin(2 * np.pi * fq * dt) + 0.4 * np.sin(2 * np.pi * fq * 2.0 * dt)) * np.exp(-dt * 5.2)
+            out[m] += bell * 0.42
+        return out
+
+    _add(2.20, _pop(660.0), gain=0.58)
+    total_s = max(1, swing_count - 1)
+    for si in range(total_s):
+        t_pt = 2.2 + ((si + 1) / total_s) * 2.8
+        freq = 587.33 * (2.0 ** (si / 12.0))
+        _add(t_pt, _pop(freq, dur=0.16), gain=0.62)
+    _add(4.80, _whoosh(0.45, up=True), gain=0.42)
+    _add(6.40, _entry_ping(), gain=0.72, duck_amt=0.25)
+    _add(8.00, _pop(1174.66, dur=0.14), gain=0.52)
+    _add(11.80, _whoosh(0.32, up=True), gain=0.36)
+    _add(15.55, _whoosh(0.28, up=False), gain=0.34)
+    _add(drop_time, _breakout_boom(), gain=0.82, duck_amt=0.22)
+    _add(target_time, _target_chime(), gain=0.80, duck_amt=0.28)
+
+    mixed = audio * duck[:, None] * 0.86 + sfx
+    mixed = np.tanh(mixed * 1.15) * 0.94
+    pcm = (np.clip(mixed, -1.0, 1.0) * 32767.0).astype(np.int16)
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
 
 
 def _detect_bass_drop_sec(audio_path: Path, min_drop_sec: float = 16.0, tail_needed: float = 8.0) -> float:
@@ -1231,6 +1362,7 @@ def render_chart_replay(
     pattern: str = "flag",
     music: str = "mortals_funk",
     music_drop_sec: float = 0.0,
+    enable_sfx: bool = True,
     width: int = 1080,
     height: int = 1920,
     fps: int = 30,
@@ -1270,6 +1402,7 @@ def render_chart_replay(
     event_labels_xy = coords.get("event_labels", [])
     res_p0, res_p1 = coords["res_line"]
     sup_p0, sup_p1 = coords["sup_line"]
+    neck_xy = coords.get("neckline")
     entry_xy, stop_xy, target_xy = coords["entry_xy"], coords["stop_xy"], coords["target_xy"]
 
     duration = 24.0
@@ -1284,6 +1417,8 @@ def render_chart_replay(
         print(f"[music] Không tải được nhạc '{music}' ({exc}) -> chuyển về beat điện tử tích hợp.")
     if not music_ok:
         _synth_electronic_beat(wav_path, duration=duration, drop_time=16.0)
+    if enable_sfx:
+        _mix_point_sfx(wav_path, swing_count=len(swings_xy), drop_time=16.0, target_time=20.0)
     writer = cv2.VideoWriter(str(raw_mp4), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
 
     bi, n_bars = meta["breakout_idx"], len(window)
@@ -1329,6 +1464,10 @@ def render_chart_replay(
             sx, sy = int(sup_p0[0] + (sup_p1[0] - sup_p0[0]) * rp), int(sup_p0[1] + (sup_p1[1] - sup_p0[1]) * rp)
             cv2.line(chart, res_p0, (rx, ry), (35, 35, 190) if is_light else (62, 255, 168), 5, cv2.LINE_AA)
             cv2.line(chart, sup_p0, (sx, sy), (35, 35, 190) if is_light else (0, 230, 255), 5, cv2.LINE_AA)
+            if neck_xy is not None:
+                _draw_dashed_line(chart, neck_xy[0], neck_xy[1], (255, 175, 40) if not is_light else (200, 95, 20), thickness=5, progress=rp)
+                if rp > 0.6:
+                    cv2.putText(chart, "Neckline", (neck_xy[0][0] + 18, neck_xy[0][1] - 14), cv2.FONT_HERSHEY_DUPLEX, 0.80, (255, 210, 90) if not is_light else (190, 80, 15), 2, cv2.LINE_AA)
             if rp > 0.55:
                 cv2.putText(chart, "Resistance Line", (res_p0[0] + 25, res_p0[1] - 16), cv2.FONT_HERSHEY_DUPLEX, 0.85, (35, 35, 190) if is_light else (180, 255, 200), 2, cv2.LINE_AA)
                 cv2.putText(chart, "Support Line", (sup_p0[0] + 15, sup_p0[1] + 38), cv2.FONT_HERSHEY_DUPLEX, 0.85, (35, 35, 190) if is_light else (180, 245, 255), 2, cv2.LINE_AA)
@@ -1557,8 +1696,9 @@ def main() -> int:
     parser.add_argument("--theme", choices=["tradingview_light", "dark_neon"], default="tradingview_light")
     parser.add_argument("--title", default="", help="Optional custom title")
     parser.add_argument("--knowledge", default="", help="Optional /tmp/cs_knowledge.json from read_secondbrain.py")
-    parser.add_argument("--music", default="mortals_funk", help="Hot music preset (mortals_funk, memory_reboot, metamorphosis, cyberpunk, dangerous_phonk), local MP3/WAV path, URL (TikTok/SoundCloud), or 'synth'")
+    parser.add_argument("--music", default="mortals_funk", help="Hot music preset (vn_tai_sinh, vn_cat_doi, mortals_funk, memory_reboot, metamorphosis, cyberpunk, dangerous_phonk), local MP3/WAV path, URL (TikTok/SoundCloud), or 'synth'")
     parser.add_argument("--music-drop-sec", type=float, default=0.0, help="Optional manual bass-drop timestamp in seconds (0 = auto-detect & sync to 16.0s breakout)")
+    parser.add_argument("--no-sfx", action="store_true", help="Disable point-synced sound effects (pivot pops, Entry ping, Breakout boom, Target chime)")
     parser.add_argument("--fps", type=int, default=30)
     args = parser.parse_args()
 
@@ -1587,6 +1727,7 @@ def main() -> int:
         pattern=args.pattern,
         music=args.music,
         music_drop_sec=args.music_drop_sec,
+        enable_sfx=not args.no_sfx,
         fps=args.fps,
     )
     print(f"OK rendered genuine TradingView chart_replay ({args.symbol} {args.interval}, {args.theme}) -> {out_path}")

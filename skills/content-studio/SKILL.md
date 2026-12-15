@@ -55,19 +55,19 @@ python3 skills/content-studio/scripts/render_video.py \
 - Nếu dùng OpenAI cho video dài 16:9 muốn giảm 50% chi phí mà giữ full nét `1536×1024`, dùng `--batch`.
 - **Chế độ Chart Replay trên engine biểu đồ TradingView thật (`Lightweight Charts`, không giọng AI, an toàn trước đợt quét AI voice của YouTube):**
   - Dữ liệu nến thật: `BTCUSDT` / `ETHUSDT` / `SOLUSDT` từ Binance public OHLCV; `XAUUSD` dùng proxy vàng tương lai COMEX `GC=F` qua Yahoo Finance (không cần đăng nhập/cào trang TradingView).
-  - Giao diện (`--theme`): `tradingview_light` (mặc định) hoặc `dark_neon`. Khung giờ (`--interval`): `auto` (mặc định), `1d`, `4h`, `1h`, `15m`, `5m` — tự động hạ xuống khung nhỏ hơn nếu khung hiện tại không đủ `>= 65` cây nến rõ cấu trúc. Hỗ trợ truyền trực tiếp `--start-date` & `--end-date` (`DD/MM/YYYY` hoặc `YYYY-MM-DD`) và `--anchors-json` (khớp chính xác 100% đường trendline theo ảnh tham khảo người dùng gửi, không cần quay Bandicam).
+  - Giao diện (`--theme`): `tradingview_light` (mặc định) hoặc `dark_neon`. Khung giờ (`--interval`): `auto` (mặc định), `1d`, `4h`, `1h`, `15m`, `5m` — tự động hạ xuống khung nhỏ hơn nếu khung hiện tại không đủ `>= 65` cây nến rõ cấu trúc. Hỗ trợ truyền trực tiếp `--start-date` & `--end-date` (`DD/MM/YYYY` hoặc `YYYY-MM-DD`) và `--anchors-json` (khớp chính xác 100% đường trendline, đường cổ `neckline` và nhãn sự kiện `event_labels` như `L.SHOULDER / HEAD / R.SHOULDER / RETEST` theo ảnh tham khảo người dùng gửi, không cần quay Bandicam — xem mẫu `skills/content-studio/examples/btc_2024_ihs_flag_anchors.json`).
   - Camera 4 nhịp tự động: bám sát nét vẽ trong khung (0–6s) → zoom-out toàn cảnh 100% (6–16s) → làm mờ khung kênh/trendline xuống 24% & zoom cận ~2.6× kèm nghiêng 3D bám theo từng cây nến chạy Breakout lên Target (16–23s).
   - Chế độ **Chart mô phỏng siêu thực theo tri thức SecondBrain (`--pattern wyckoff_accumulation`)**: khi chưa có sẵn chart lịch sử mẫu đẹp, script sinh nến OHLCV mô phỏng (có râu nến, nhịp hồi, khối lượng đỉnh/cạn kiệt theo từng pha) và dựng trực tiếp trên cùng engine TradingView thật (đủ sự kiện `PS → SC → AR → ST → SPRING! → SOS → LPS` + thẻ `SecondBrain` + nhạc drop).
-  - Nhạc nền tự khớp nhịp bass drop (`--music`): hỗ trợ 5 preset nhạc hot (`mortals_funk`, `memory_reboot`, `metamorphosis`, `cyberpunk`, `dangerous_phonk`), file MP3/WAV cục bộ, hoặc bất kỳ link TikTok/SoundCloud nào — tự dò điểm bass drop khớp đúng giây `16s` phá vỡ (hoặc chỉnh tay qua `--music-drop-sec`).
+  - Nhạc nền tự khớp nhịp bass drop (`--music`) & **Hiệu ứng âm thanh SFX từng điểm** (bật mặc định, tắt qua `--no-sfx`): hỗ trợ 2 preset nhạc remix trending thị trường VN (`vn_tai_sinh` — *Tái Sinh Remix TikTok*, `vn_cat_doi` — *Cắt Đôi Nỗi Sầu Remix*) và 5 preset quốc tế (`mortals_funk`, `memory_reboot`, `metamorphosis`, `cyberpunk`, `dangerous_phonk`), file MP3/WAV cục bộ, hoặc bất kỳ link TikTok/SoundCloud nào — tự dò điểm bass drop khớp đúng giây `16s` phá vỡ và tự trộn SFX đúng từng điểm chạm (pop từng đỉnh/đáy đường kẻ, whoosh kẻ kênh/lật thẻ, ping khóa lệnh Entry, boom phá vỡ Breakout, chime chiến thắng khi chạm Target).
   ```bash
   python3 skills/content-studio/scripts/chart_replay.py \
     --symbol BTCUSDT \
     --interval 1d \
-    --start-date 23/01/2024 \
-    --end-date 30/11/2024 \
-    --anchors-json ./anchors.json \
+    --start-date 25/01/2024 \
+    --end-date 21/11/2024 \
+    --anchors-json skills/content-studio/examples/btc_2024_ihs_flag_anchors.json \
     --theme dark_neon \
-    --music mortals_funk \
+    --music vn_tai_sinh \
     --out ./output/chart_replay_9x16.mp4
   ```
 

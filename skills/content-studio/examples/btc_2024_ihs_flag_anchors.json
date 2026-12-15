@@ -1,0 +1,29 @@
+{
+  "pattern_name": "VAI ĐẦU VAI NGƯỢC + CỜ TĂNG",
+  "pole_start": ["2024-01-25", "low"],
+  "pole_top": ["2024-03-14", "high"],
+  "res_anchors": [["2024-03-14", "high"], ["2024-07-29", "high"]],
+  "sup_anchors": [["2024-05-01", "low"], ["2024-09-06", "low"]],
+  "neckline": [["2024-07-29", "high"], ["2024-10-14", "close"]],
+  "breakout_date": "2024-10-14",
+  "entry_price": 66084,
+  "stop_price": 58500,
+  "target_price": 97500,
+  "swings": [
+    ["2024-06-07", "high"],
+    ["2024-07-05", "low"],
+    ["2024-07-29", "high"],
+    ["2024-08-05", "low"],
+    ["2024-08-25", "high"],
+    ["2024-09-06", "low"],
+    ["2024-09-27", "high"],
+    ["2024-10-10", "low"],
+    ["2024-10-14", "close"]
+  ],
+  "event_labels": [
+    ["2024-07-05", "low", "L.SHOULDER", "below"],
+    ["2024-08-05", "low", "HEAD", "below"],
+    ["2024-09-06", "low", "R.SHOULDER", "below"],
+    ["2024-10-10", "low", "RETEST", "below"]
+  ]
+}
