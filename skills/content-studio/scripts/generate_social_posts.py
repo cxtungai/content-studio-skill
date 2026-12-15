@@ -42,6 +42,7 @@ QUY TẮC BẮT BUỘC:
 2. Áp dụng phễu Social → Web: bài đăng chia sẻ góc nhìn cốt lõi & giá trị ngay lập tức, sau đó điều hướng người đọc sang bài đầy đủ tại {article_url} để xem ví dụ chuyên sâu và tài liệu gốc.
 3. Nếu là chủ đề tài chính/đầu tư, luôn có 1 câu lưu ý ngắn: "Nội dung chỉ phục vụ mục đích chia sẻ tri thức, không phải khuyến nghị đầu tư."
 4. Văn phong tiếng Việt tự nhiên, gãy gọn, không sáo rỗng, không lạm dụng emoji.
+5. Luôn giữ chữ ký thương hiệu `TungDiLac` (dạng `— TungDiLac` hoặc `#TungDiLac`) ở cuối mọi bài viết và caption video.
 
 Trả về DUY NHẤT JSON hợp lệ theo schema:
 {{

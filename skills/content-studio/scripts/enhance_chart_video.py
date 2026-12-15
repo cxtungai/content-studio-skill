@@ -633,7 +633,7 @@ def render_raw_replay_easy_trading(
         elif t < 12.6:
             mood, caption = "alert", f"{overlay.get('entry_label', 'ENTRY LONG')} | {overlay.get('rr_label', '')}"
         elif t < drop_sec:
-            mood, caption = "explaining", "Quy tắc mô hình từ SecondBrain"
+            mood, caption = "explaining", "Phân tích mô hình • TungDiLac"
         elif t < t_hit:
             mood, caption = "alert", "Bar Replay: Phá vỡ cạnh trên thật!"
         else:
@@ -644,7 +644,7 @@ def render_raw_replay_easy_trading(
         pill_bg = (16, 185, 129, 255) if mood == "celebrate" else (30, 41, 59, 255)
         draw.rounded_rectangle([238, height - 210, width - 54, height - 134], radius=18, fill=pill_bg)
         draw.text((262, height - 190), caption, fill=(255, 255, 255, 255), font=_font(31, True))
-        draw.text((248, height - 102), "Ghi chú đầy đủ tại cxtungai.github.io/SecondBrain", fill=(148, 163, 184, 255), font=_font(24, True))
+        draw.text((248, height - 102), "@TungDiLac • Kiến thức Trading & Tài chính", fill=(148, 163, 184, 255), font=_font(24, True))
 
         # Mid-video SecondBrain Knowledge Card right before Bass Drop (12.6s - 16.0s)
         if 12.6 <= t <= 16.0:

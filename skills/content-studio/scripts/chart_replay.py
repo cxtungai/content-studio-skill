@@ -453,7 +453,7 @@ def _render_tradingview_snapshots(
       <span class="tv-pill">{meta['exchange']}</span>
       <span class="tv-replay">⏪ Bar Replay</span>
     </div>
-    <div style="font-size:17px;color:#787b86;font-weight:600;">TradingView Lightweight Charts • SecondBrain</div>
+    <div style="font-size:17px;color:#787b86;font-weight:600;">TradingView Lightweight Charts • TungDiLac</div>
   </div>
   <div class="tv-body">
     <div class="tv-left">
@@ -463,7 +463,7 @@ def _render_tradingview_snapshots(
       <div id="ohlc-bar"></div>
       <div class="tv-watermark">
         <div style="font-size:76px;">{meta['symbol']} • {meta['interval'].upper()}</div>
-        <div style="font-size:30px;margin-top:8px;">SECONDBRAIN RESEARCH</div>
+        <div style="font-size:32px;margin-top:8px;letter-spacing:2px;">TungDiLac</div>
       </div>
       <div id="tv-chart" style="width:100%;height:100%;"></div>
     </div>
@@ -614,56 +614,131 @@ def _draw_trader_character(mood: str = "thinking", size: int = 200, bounce: floa
     return im
 
 
-def _draw_knowledge_card(card_w: int, card_h: int, progress: float, title: str, subtitle: str, bullets: list[str]) -> Image.Image:
+def _draw_knowledge_card(
+    card_w: int,
+    card_h: int,
+    progress: float,
+    title: str,
+    subtitle: str,
+    bullets: list[str],
+    sections: list[tuple[str, str]] | None = None,
+    dual_ihs_flag: bool = False,
+) -> Image.Image:
     im = Image.new("RGBA", (card_w, card_h), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.rounded_rectangle((14, 18, card_w - 6, card_h - 6), radius=34, fill=(15, 23, 42, 120))
+    d.rounded_rectangle((14, 18, card_w - 6, card_h - 6), radius=34, fill=(15, 23, 42, 130))
     d.rounded_rectangle((6, 6, card_w - 14, card_h - 14), radius=34, fill=(255, 255, 255, 252), outline=(37, 99, 235, 255), width=5)
-    d.rounded_rectangle((6, 6, card_w - 14, 124), radius=34, fill=(15, 23, 42, 255))
-    d.rectangle((6, 86, card_w - 14, 124), fill=(15, 23, 42, 255))
+    d.rounded_rectangle((6, 6, card_w - 14, 122), radius=34, fill=(15, 23, 42, 255))
+    d.rectangle((6, 86, card_w - 14, 122), fill=(15, 23, 42, 255))
     d.text((38, 22), subtitle, fill=(56, 189, 248, 255), font=_font(20, True))
-    d.text((38, 56), title, fill=(255, 255, 255, 255), font=_font(33, True))
+    d.text((38, 55), title, fill=(255, 255, 255, 255), font=_font(31, True))
 
-    y, f_body = 152, _font(25, False)
-    for b in bullets[:4]:
-        d.ellipse((38, y + 9, 50, y + 21), fill=(16, 185, 129, 255))
-        words, line, lines = b.split(), "", []
+    def _wrap(text: str, max_chars: int) -> list[str]:
+        words, line, lines = text.split(), "", []
         for w in words:
-            if len(line) + len(w) + 1 <= 42:
+            if len(line) + len(w) + 1 <= max_chars:
                 line = (line + " " + w).strip()
             else:
-                lines.append(line)
+                if line:
+                    lines.append(line)
                 line = w
         if line:
             lines.append(line)
-        for ln in lines:
-            d.text((64, y), ln, fill=(15, 23, 42, 255), font=f_body)
-            y += 34
-        y += 14
+        return lines
 
-    bx0, by0, bx1, by1 = 44, y + 10, card_w - 54, card_h - 92
-    d.rounded_rectangle((bx0, by0, bx1, by1), radius=20, fill=(248, 250, 252, 255), outline=(203, 213, 225, 255), width=3)
-    p0, p1 = (bx0 + 60, by1 - 35), (bx0 + 185, by0 + 130)
-    d.line((p0, p1), fill=(22, 163, 74, 255), width=6)
-    f_res = ((bx0 + 185, by0 + 130), (bx0 + 365, by0 + 162))
-    f_sup = ((bx0 + 205, by0 + 200), (bx0 + 360, by0 + 226))
-    d.polygon([f_res[0], f_res[1], f_sup[1], f_sup[0]], fill=(251, 191, 36, 95))
-    d.line(f_res, fill=(15, 23, 42, 255), width=4)
-    d.line(f_sup, fill=(15, 23, 42, 255), width=4)
-    b_end = (bx1 - 65, by0 + 48)
-    d.line((f_res[1], b_end), fill=(37, 99, 235, 255), width=6)
-    d.line(((bx0 + 350, by0 + 48), (bx1 - 30, by0 + 48)), fill=(22, 163, 74, 255), width=3)
-    d.text((bx1 - 165, by0 + 14), "TARGET", fill=(22, 163, 74, 255), font=_font(22, True))
+    y = 140
+    if sections:
+        accents = [
+            ((37, 99, 235, 255), (239, 246, 255, 255)),
+            ((217, 119, 6, 255), (255, 251, 235, 255)),
+            ((22, 163, 74, 255), (240, 253, 244, 255)),
+        ]
+        f_hd = _font(22, True)
+        f_bd = _font(21, False)
+        for idx, (sec_h, sec_b) in enumerate(sections[:3]):
+            ac, bg_c = accents[idx % len(accents)]
+            wrapped = _wrap(sec_b, 50)
+            box_h = 40 + len(wrapped) * 28 + 14
+            d.rounded_rectangle((32, y, card_w - 40, y + box_h), radius=16, fill=bg_c, outline=ac, width=2)
+            d.rectangle((32, y + 10, 40, y + box_h - 10), fill=ac)
+            d.text((52, y + 10), sec_h, fill=ac, font=f_hd)
+            ty = y + 40
+            for ln in wrapped:
+                d.text((52, ty), ln, fill=(15, 23, 42, 255), font=f_bd)
+                ty += 28
+            y += box_h + 12
+    else:
+        f_body = _font(24, False)
+        for b in bullets[:4]:
+            d.ellipse((38, y + 9, 50, y + 21), fill=(16, 185, 129, 255))
+            for ln in _wrap(b, 44):
+                d.text((64, y), ln, fill=(15, 23, 42, 255), font=f_body)
+                y += 32
+            y += 12
 
-    pts = [p0, p1, f_res[1], b_end]
+    bx0, by0, bx1, by1 = 36, y + 6, card_w - 44, card_h - 76
+    d.rounded_rectangle((bx0, by0, bx1, by1), radius=20, fill=(248, 250, 252, 255), outline=(203, 213, 225, 255), width=2)
+
+    if dual_ihs_flag and (by1 - by0) >= 170:
+        w_box, h_box = bx1 - bx0, by1 - by0
+        # 1) Subtle Bullish Flag channel (secondary context)
+        p0 = (bx0 + int(w_box * 0.05), by1 - int(h_box * 0.14))
+        p1 = (bx0 + int(w_box * 0.18), by0 + int(h_box * 0.34))
+        d.line((p0, p1), fill=(100, 116, 139, 220), width=3)
+        f_r0, f_r1 = p1, (bx0 + int(w_box * 0.72), by0 + int(h_box * 0.50))
+        f_s0, f_s1 = (bx0 + int(w_box * 0.22), by0 + int(h_box * 0.76)), (bx0 + int(w_box * 0.70), by0 + int(h_box * 0.90))
+        d.polygon([f_r0, f_r1, f_s1, f_s0], fill=(219, 234, 254, 255))
+        d.line((f_r0, f_r1), fill=(37, 99, 235, 210), width=2)
+        d.line((f_s0, f_s1), fill=(37, 99, 235, 210), width=2)
+        d.text((f_r0[0] + 6, f_r0[1] - 24), "Cờ Tăng (Flag)", fill=(37, 99, 235, 255), font=_font(17, True))
+
+        # 2) Inverse Head & Shoulders swings inside the flag
+        ls = (bx0 + int(w_box * 0.32), by0 + int(h_box * 0.72))
+        pk1 = (bx0 + int(w_box * 0.41), by0 + int(h_box * 0.42))
+        hd = (bx0 + int(w_box * 0.49), by0 + int(h_box * 0.88))
+        pk2 = (bx0 + int(w_box * 0.57), by0 + int(h_box * 0.55))
+        rs = (bx0 + int(w_box * 0.64), by0 + int(h_box * 0.78))
+        brk = (bx0 + int(w_box * 0.74), by0 + int(h_box * 0.48))
+        b_end = (bx1 - int(w_box * 0.08), by0 + int(h_box * 0.16))
+        ihs_pts = [p1, ls, pk1, hd, pk2, rs, brk]
+        for k in range(len(ihs_pts) - 1):
+            d.line((ihs_pts[k], ihs_pts[k + 1]), fill=(15, 23, 42, 230), width=3)
+        f_sm = _font(15, True)
+        d.text((ls[0] - 18, ls[1] + 4), "L.S", fill=(71, 85, 105, 255), font=f_sm)
+        d.text((hd[0] - 22, hd[1] + 2), "HEAD", fill=(220, 38, 38, 255), font=f_sm)
+        d.text((rs[0] - 12, rs[1] + 4), "R.S", fill=(71, 85, 105, 255), font=f_sm)
+
+        # 3) Steeper Inverse H&S Neckline (hero breakout line!)
+        nk0 = (pk1[0] - 14, pk1[1] - 11)
+        nk1 = (pk2[0] + int(w_box * 0.17), pk2[1] + int(h_box * 0.14))
+        d.line((nk0, nk1), fill=(217, 119, 6, 255), width=4)
+        d.text((pk2[0] + 10, pk2[1] - 18), "Neckline", fill=(217, 119, 6, 255), font=_font(17, True))
+
+        # 4) Breakout surge -> TARGET
+        d.line((brk, b_end), fill=(22, 163, 74, 255), width=5)
+        d.line(((bx0 + int(w_box * 0.66), b_end[1]), (bx1 - 18, b_end[1])), fill=(22, 163, 74, 255), width=2)
+        d.text((bx1 - 125, b_end[1] - 24), "TARGET", fill=(22, 163, 74, 255), font=_font(19, True))
+        pts = [p0, p1, ls, pk1, hd, pk2, rs, brk, b_end]
+    else:
+        p0, p1 = (bx0 + 60, by1 - 35), (bx0 + 185, by0 + 130)
+        d.line((p0, p1), fill=(22, 163, 74, 255), width=5)
+        f_res = ((bx0 + 185, by0 + 130), (bx0 + 365, by0 + 162))
+        f_sup = ((bx0 + 205, by0 + 200), (bx0 + 360, by0 + 226))
+        d.polygon([f_res[0], f_res[1], f_sup[1], f_sup[0]], fill=(251, 191, 36, 75))
+        d.line(f_res, fill=(15, 23, 42, 255), width=3)
+        d.line(f_sup, fill=(15, 23, 42, 255), width=3)
+        b_end = (bx1 - 65, by0 + 48)
+        d.line((f_res[1], b_end), fill=(37, 99, 235, 255), width=5)
+        d.line(((bx0 + 350, by0 + 48), (bx1 - 30, by0 + 48)), fill=(22, 163, 74, 255), width=3)
+        d.text((bx1 - 165, by0 + 14), "TARGET", fill=(22, 163, 74, 255), font=_font(22, True))
+        pts = [p0, p1, f_res[1], b_end]
+
     seg_f = min(len(pts) - 1.001, max(0.0, progress * (len(pts) - 1)))
     si, sf = int(seg_f), seg_f - int(seg_f)
     px = int(pts[si][0] + (pts[si + 1][0] - pts[si][0]) * sf)
     py = int(pts[si][1] + (pts[si + 1][1] - pts[si][1]) * sf)
-    d.ellipse((px - 11, py - 11, px + 11, py + 11), fill=(236, 72, 153, 230), outline=(255, 255, 255, 255), width=3)
-    d.line(((px + 6, py + 6), (px + 72, py + 56)), fill=(30, 41, 59, 255), width=10)
-    d.line(((px + 6, py + 6), (px + 20, py + 17)), fill=(236, 72, 153, 255), width=10)
-    d.text((44, card_h - 68), "cxtungai.github.io/SecondBrain", fill=(37, 99, 235, 255), font=_font(24, True))
+    d.ellipse((px - 9, py - 9, px + 9, py + 9), fill=(236, 72, 153, 230), outline=(255, 255, 255, 255), width=2)
+    d.text((40, card_h - 56), "@TungDiLac • Kiến thức Trading & Tài chính", fill=(37, 99, 235, 255), font=_font(22, True))
     return im
 
 
@@ -877,12 +952,27 @@ def _build_anchored_setup(
     if anchors.get("neckline") and len(anchors["neckline"]) == 2:
         n0 = _resolve_pt(anchors["neckline"][0])
         n1 = _resolve_pt(anchors["neckline"][1])
-        neckline = (n0, n1)
+        if anchors.get("neckline_extend", True) and n1[0] != n0[0]:
+            n_slope = (n1[1] - n0[1]) / (n1[0] - n0[0])
+            ns_i = max(0, n0[0] - 10)
+            ne_i = min(len(ks) - 1, bi + 5)
+            neckline = (
+                (ns_i, n0[1] + n_slope * (ns_i - n0[0])),
+                (ne_i, n0[1] + n_slope * (ne_i - n0[0])),
+            )
+        else:
+            neckline = (n0, n1)
 
     event_labels = []
     for ev in anchors.get("event_labels", []):
         ei, epr = _resolve_pt(ev[:2])
         event_labels.append((ei, epr, str(ev[2]), str(ev[3]) if len(ev) > 3 else "below"))
+
+    card_sections = [
+        (str(s[0]), str(s[1]))
+        for s in anchors.get("card_sections", [])
+        if isinstance(s, (list, tuple)) and len(s) >= 2
+    ]
 
     rr = (target - entry) / max(1e-6, entry - stop)
     dt_start = datetime.datetime.fromtimestamp(ks[0][0], datetime.timezone.utc).strftime("%d/%m/%Y")
@@ -900,6 +990,7 @@ def _build_anchored_setup(
         "sup_line": sup_line,
         "neckline": neckline,
         "event_labels": event_labels,
+        "card_sections": card_sections,
         "breakout_idx": bi,
         "entry_price": entry,
         "stop_price": stop,
@@ -986,8 +1077,18 @@ HOT_MUSIC_PRESETS: dict[str, tuple[str, str]] = {
 def _mix_point_sfx(
     wav_path: Path,
     swing_count: int,
-    drop_time: float = 16.0,
-    target_time: float = 20.0,
+    pole_end: float = 2.8,
+    swings_start: float = 2.8,
+    swings_dur: float = 4.6,
+    channel_t: float = 7.4,
+    neckline_t: float = 8.4,
+    entry_t: float = 11.0,
+    box_t: float = 12.4,
+    card_in_t: float = 15.2,
+    card_out_t: float = 20.2,
+    drop_time: float = 21.0,
+    target_time: float = 25.8,
+    has_neckline: bool = False,
 ) -> None:
     """Mix crisp point-synced SFX (pivot pops, whoosh, Entry lock-in, Breakout boom, Target victory chime)."""
     with wave.open(str(wav_path), "rb") as wf:
@@ -1063,17 +1164,19 @@ def _mix_point_sfx(
             out[m] += bell * 0.42
         return out
 
-    _add(2.20, _pop(660.0), gain=0.58)
+    _add(pole_end, _pop(660.0), gain=0.56)
     total_s = max(1, swing_count - 1)
     for si in range(total_s):
-        t_pt = 2.2 + ((si + 1) / total_s) * 2.8
+        t_pt = swings_start + ((si + 1) / total_s) * swings_dur
         freq = 587.33 * (2.0 ** (si / 12.0))
-        _add(t_pt, _pop(freq, dur=0.16), gain=0.62)
-    _add(4.80, _whoosh(0.45, up=True), gain=0.42)
-    _add(6.40, _entry_ping(), gain=0.72, duck_amt=0.25)
-    _add(8.00, _pop(1174.66, dur=0.14), gain=0.52)
-    _add(11.80, _whoosh(0.32, up=True), gain=0.36)
-    _add(15.55, _whoosh(0.28, up=False), gain=0.34)
+        _add(t_pt, _pop(freq, dur=0.16), gain=0.60)
+    _add(channel_t, _whoosh(0.45, up=True), gain=0.40)
+    if has_neckline:
+        _add(neckline_t, _pop(987.77, dur=0.18), gain=0.62)
+    _add(entry_t, _entry_ping(), gain=0.72, duck_amt=0.25)
+    _add(box_t, _pop(1174.66, dur=0.14), gain=0.50)
+    _add(card_in_t, _whoosh(0.34, up=True), gain=0.35)
+    _add(card_out_t, _whoosh(0.30, up=False), gain=0.32)
     _add(drop_time, _breakout_boom(), gain=0.82, duck_amt=0.22)
     _add(target_time, _target_chime(), gain=0.80, duck_amt=0.28)
 
@@ -1405,199 +1508,244 @@ def render_chart_replay(
     neck_xy = coords.get("neckline")
     entry_xy, stop_xy, target_xy = coords["entry_xy"], coords["stop_xy"], coords["target_xy"]
 
-    duration = 24.0
+    duration = 30.0
+    drop_t = 21.0
+    target_t = 25.8
     total_frames = int(duration * fps)
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     raw_mp4 = out_mp4.parent / "_tv_lwc_raw.mp4"
     wav_path = out_mp4.parent / "_tv_lwc_beat.wav"
     music_ok = False
     try:
-        music_ok = _prepare_synced_music(music, wav_path, duration=duration, drop_time=16.0, manual_drop_sec=music_drop_sec)
+        music_ok = _prepare_synced_music(music, wav_path, duration=duration, drop_time=drop_t, manual_drop_sec=music_drop_sec)
     except Exception as exc:
         print(f"[music] Không tải được nhạc '{music}' ({exc}) -> chuyển về beat điện tử tích hợp.")
     if not music_ok:
-        _synth_electronic_beat(wav_path, duration=duration, drop_time=16.0)
+        _synth_electronic_beat(wav_path, duration=duration, drop_time=drop_t)
     if enable_sfx:
-        _mix_point_sfx(wav_path, swing_count=len(swings_xy), drop_time=16.0, target_time=20.0)
+        _mix_point_sfx(
+            wav_path,
+            swing_count=len(swings_xy),
+            pole_end=2.8,
+            swings_start=2.8,
+            swings_dur=4.6,
+            channel_t=7.4,
+            neckline_t=8.4,
+            entry_t=11.0,
+            box_t=12.4,
+            card_in_t=15.2,
+            card_out_t=20.2,
+            drop_time=drop_t,
+            target_time=target_t,
+            has_neckline=neck_xy is not None,
+        )
     writer = cv2.VideoWriter(str(raw_mp4), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
 
     bi, n_bars = meta["breakout_idx"], len(window)
+    max_card_w, max_card_h = 1012, 1260
+    full_card_w = max_card_w
+    full_card_h = int(round(full_card_w * CH / CW))
+    # Persistent smoothed camera state so every transition between lines & phases glides silkily
+    sm_cam_x = max(560.0, min(CW - 560.0, float(pole_p0[0])))
+    sm_cam_y = max(520.0, min(CH - 520.0, float(pole_p0[1])))
+    sm_src_w = 1120.0
+    sm_card_h = float(max_card_h)
+    sm_tilt = 0.0
+
     for f_idx in range(total_frames):
         t = f_idx / fps
-        if t < 16.0:
+        if t < drop_t:
             vis_count = bi
         else:
-            rp = _ease_in_out((t - 16.0) / 4.2)
+            rp = _ease_in_out((t - drop_t) / 4.9)
             vis_count = min(n_bars, bi + int(rp * (n_bars - bi)))
         base_chart = snaps[vis_count].copy()
         chart = base_chart.copy()
         cursor_pos: tuple[int, int] | None = None
 
-        # Phase 1: Flagpole
-        if t >= 0.4:
-            p = _ease_in_out((t - 0.4) / 1.8)
-            cx, cy = _draw_dashed_line(chart, pole_p0, pole_p1, line_dark, thickness=4, progress=p)
-            if t < 2.2:
+        # Visual hierarchy colors (secondary lines stay slender/subtle so hero lines & candles pop)
+        pole_col = (110, 118, 130) if is_light else (160, 175, 195)
+        zig_col = (55, 75, 140) if is_light else (185, 210, 245)
+        res_col = (45, 95, 200) if is_light else (72, 210, 165)
+        sup_col = (45, 95, 200) if is_light else (70, 195, 235)
+        neck_col = (210, 100, 15) if is_light else (55, 195, 255)  # BGR: bright amber-gold on dark!
+
+        # Phase 1 (0.5s–2.8s): Flagpole (secondary context — clean thin dashed line)
+        if t >= 0.5:
+            p = _ease_in_out((t - 0.5) / 2.3)
+            cx, cy = _draw_dashed_line(chart, pole_p0, pole_p1, pole_col, thickness=2, dash=12, gap=9, progress=p)
+            if t < 2.8:
                 cursor_pos = (cx, cy)
 
-        # Phase 2: Zig-zag swings inside flag
-        if t >= 2.2:
-            total_s = len(swings_xy) - 1
-            sp = _ease_in_out((t - 2.2) / 2.8) * total_s
+        # Phase 2 (2.8s–7.4s): Zig-zag swings (per-segment smoothstep easing for slow, readable connections!)
+        if t >= 2.8:
+            total_s = max(1, len(swings_xy) - 1)
+            seg_dur = 4.6 / total_s
             for si in range(total_s):
-                if sp >= si:
-                    seg_p = min(1.0, sp - si)
-                    cx, cy = _draw_dashed_line(chart, swings_xy[si], swings_xy[si + 1], line_dark, thickness=4, progress=seg_p)
-                    if seg_p < 1.0:
+                seg_t0 = 2.8 + si * seg_dur
+                if t >= seg_t0:
+                    raw_p = min(1.0, (t - seg_t0) / seg_dur)
+                    seg_p = _ease_in_out(raw_p)
+                    cx, cy = _draw_dashed_line(chart, swings_xy[si], swings_xy[si + 1], zig_col, thickness=2, dash=11, gap=8, progress=seg_p)
+                    if raw_p < 1.0:
                         cursor_pos = (cx, cy)
-                    elif t - (2.2 + ((si + 1) / total_s) * 2.8) < 0.65:
-                        _draw_particles(chart, swings_xy[si + 1][0], swings_xy[si + 1][1], t - (2.2 + ((si + 1) / total_s) * 2.8), seed=30 + si)
+                    elif t - (seg_t0 + seg_dur) < 0.70:
+                        _draw_particles(chart, swings_xy[si + 1][0], swings_xy[si + 1][1], t - (seg_t0 + seg_dur), seed=30 + si)
 
-        # Phase 3: Resistance & Support channel fill
-        if t >= 4.8:
-            rp = _ease_in_out((t - 4.8) / 1.1)
+        # Phase 3a (7.4s–9.6s): Bullish Flag channel (SECONDARY context: very light 0.10 fill + slender 2px lines!)
+        if t >= 7.4:
+            rp = _ease_in_out((t - 7.4) / 2.0)
             poly = np.array([res_p0, res_p1, sup_p1, sup_p0], dtype=np.int32)
             ov = chart.copy()
-            cv2.fillPoly(ov, [poly], (170, 215, 245) if is_light else (115, 22, 128))
-            chart = cv2.addWeighted(ov, 0.44 * rp, chart, 1.0 - 0.44 * rp, 0)
+            cv2.fillPoly(ov, [poly], (175, 215, 245) if is_light else (110, 45, 130))
+            chart = cv2.addWeighted(ov, 0.11 * rp, chart, 1.0 - 0.11 * rp, 0)
             rx, ry = int(res_p0[0] + (res_p1[0] - res_p0[0]) * rp), int(res_p0[1] + (res_p1[1] - res_p0[1]) * rp)
             sx, sy = int(sup_p0[0] + (sup_p1[0] - sup_p0[0]) * rp), int(sup_p0[1] + (sup_p1[1] - sup_p0[1]) * rp)
-            cv2.line(chart, res_p0, (rx, ry), (35, 35, 190) if is_light else (62, 255, 168), 5, cv2.LINE_AA)
-            cv2.line(chart, sup_p0, (sx, sy), (35, 35, 190) if is_light else (0, 230, 255), 5, cv2.LINE_AA)
-            if neck_xy is not None:
-                _draw_dashed_line(chart, neck_xy[0], neck_xy[1], (255, 175, 40) if not is_light else (200, 95, 20), thickness=5, progress=rp)
-                if rp > 0.6:
-                    cv2.putText(chart, "Neckline", (neck_xy[0][0] + 18, neck_xy[0][1] - 14), cv2.FONT_HERSHEY_DUPLEX, 0.80, (255, 210, 90) if not is_light else (190, 80, 15), 2, cv2.LINE_AA)
-            if rp > 0.55:
-                cv2.putText(chart, "Resistance Line", (res_p0[0] + 25, res_p0[1] - 16), cv2.FONT_HERSHEY_DUPLEX, 0.85, (35, 35, 190) if is_light else (180, 255, 200), 2, cv2.LINE_AA)
-                cv2.putText(chart, "Support Line", (sup_p0[0] + 15, sup_p0[1] + 38), cv2.FONT_HERSHEY_DUPLEX, 0.85, (35, 35, 190) if is_light else (180, 245, 255), 2, cv2.LINE_AA)
+            cv2.line(chart, res_p0, (rx, ry), res_col, 2, cv2.LINE_AA)
+            cv2.line(chart, sup_p0, (sx, sy), sup_col, 2, cv2.LINE_AA)
+            if t < 8.4:
+                cursor_pos = (rx, ry)
+            if rp > 0.65:
+                cv2.putText(chart, "Flag Resistance", (res_p0[0] + 18, res_p0[1] - 12), cv2.FONT_HERSHEY_DUPLEX, 0.68, res_col, 1, cv2.LINE_AA)
+                cv2.putText(chart, "Flag Support", (sup_p0[0] + 15, sup_p0[1] + 28), cv2.FONT_HERSHEY_DUPLEX, 0.68, sup_col, 1, cv2.LINE_AA)
 
-        # Optional structural event badges (e.g. Wyckoff PS / SC / AR / ST / SPRING / SOS / LPS)
-        if event_labels_xy and t >= 2.6:
+        # Phase 3b (8.4s–10.0s): Inverse H&S Neckline (PRIMARY hero breakout line drawn cleanly ON TOP!)
+        if neck_xy is not None and t >= 8.4:
+            np_prog = _ease_in_out((t - 8.4) / 1.5)
+            nx, ny = _draw_dashed_line(chart, neck_xy[0], neck_xy[1], neck_col, thickness=3, dash=14, gap=8, progress=np_prog)
+            if t < 9.9:
+                cursor_pos = (nx, ny)
+            if np_prog > 0.55:
+                lbl_nk = "NECKLINE (H&S)"
+                (ntw, nth), _ = cv2.getTextSize(lbl_nk, cv2.FONT_HERSHEY_DUPLEX, 0.62, 2)
+                lx = max(16, neck_xy[0][0] - 10)
+                ly = max(36, neck_xy[0][1] - 18)
+                cv2.rectangle(chart, (lx - 8, ly - nth - 6), (lx + ntw + 8, ly + 6), (30, 38, 52), -1)
+                cv2.rectangle(chart, (lx - 8, ly - nth - 6), (lx + ntw + 8, ly + 6), neck_col, 1, cv2.LINE_AA)
+                cv2.putText(chart, lbl_nk, (lx, ly), cv2.FONT_HERSHEY_DUPLEX, 0.62, neck_col, 2, cv2.LINE_AA)
+
+        # Structural event badges (L.SHOULDER, HEAD, R.SHOULDER, RETEST / Wyckoff events) synced smoothly to swing phase
+        if event_labels_xy and t >= 3.3:
             n_ev = len(event_labels_xy)
-            ev_prog = _ease_in_out((t - 2.6) / 3.4) * n_ev
+            ev_prog = _ease_in_out((t - 3.3) / 4.0) * n_ev
             for ei, ((ex, ey), lbl, pos) in enumerate(event_labels_xy):
                 if ev_prog >= ei:
-                    is_spring = "SPRING" in lbl.upper()
-                    is_sos = "SOS" in lbl.upper()
-                    bg = (30, 120, 245) if is_spring else ((20, 165, 95) if is_sos else (55, 65, 85))
-                    fg = (255, 255, 255)
-                    dy = -42 if pos == "above" else 44
-                    cv2.circle(chart, (ex, ey), 9, bg, -1, cv2.LINE_AA)
-                    cv2.circle(chart, (ex, ey), 12, (255, 255, 255), 2, cv2.LINE_AA)
-                    (tw, th), _ = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_DUPLEX, 0.68, 2)
-                    px0, py0 = max(12, ex - tw // 2 - 12), max(12, ey + dy - th - 8)
-                    px1, py1 = min(CW - 12, px0 + tw + 24), py0 + th + 18
+                    is_spring = "SPRING" in lbl.upper() or "HEAD" in lbl.upper()
+                    is_sos = "SOS" in lbl.upper() or "RETEST" in lbl.upper()
+                    bg = (35, 110, 235) if is_spring else ((20, 150, 90) if is_sos else (50, 62, 82))
+                    dy = -34 if pos == "above" else 36
+                    cv2.circle(chart, (ex, ey), 6, bg, -1, cv2.LINE_AA)
+                    cv2.circle(chart, (ex, ey), 8, (255, 255, 255), 1, cv2.LINE_AA)
+                    (tw, th), _ = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_DUPLEX, 0.56, 1)
+                    px0, py0 = max(12, ex - tw // 2 - 10), max(12, ey + dy - th - 6)
+                    px1, py1 = min(CW - 12, px0 + tw + 20), py0 + th + 14
                     cv2.rectangle(chart, (px0, py0), (px1, py1), bg, -1)
-                    cv2.rectangle(chart, (px0, py0), (px1, py1), (255, 255, 255), 1, cv2.LINE_AA)
-                    cv2.putText(chart, lbl, (px0 + 12, py1 - 8), cv2.FONT_HERSHEY_DUPLEX, 0.68, fg, 2, cv2.LINE_AA)
+                    cv2.rectangle(chart, (px0, py0), (px1, py1), (220, 230, 240), 1, cv2.LINE_AA)
+                    cv2.putText(chart, lbl, (px0 + 10, py1 - 6), cv2.FONT_HERSHEY_DUPLEX, 0.56, (255, 255, 255), 1, cv2.LINE_AA)
 
-        # Phase 4: Entry + TradingView Long Position Tool
-        if t >= 6.4:
-            ep = _ease_out_back((t - 6.4) / 0.6)
-            cv2.circle(chart, entry_xy, int(18 * min(1.15, ep)), (45, 28, 175), -1, cv2.LINE_AA)
-            cv2.circle(chart, entry_xy, int(24 * min(1.15, ep)), (255, 255, 255), 3, cv2.LINE_AA)
-            bx0, by0 = entry_xy[0] + 30, entry_xy[1] - 24
-            bx1, by1 = bx0 + int(235 * min(1.0, ep)), by0 + 48
+        # Phase 4 (11.0s–14.4s): Entry + TradingView Long Position Tool (clean subtle fill, slender borders)
+        if t >= 11.0:
+            ep = _ease_out_back((t - 11.0) / 0.75)
+            cv2.circle(chart, entry_xy, int(13 * min(1.12, ep)), (45, 28, 175), -1, cv2.LINE_AA)
+            cv2.circle(chart, entry_xy, int(17 * min(1.12, ep)), (255, 255, 255), 2, cv2.LINE_AA)
+            bx0, by0 = entry_xy[0] + 24, entry_xy[1] - 20
+            bx1, by1 = bx0 + int(205 * min(1.0, ep)), by0 + 40
             cv2.rectangle(chart, (bx0, by0), (bx1, by1), (45, 28, 175), -1)
             if ep > 0.6:
-                cv2.putText(chart, "ENTRY LONG", (bx0 + 18, by0 + 34), cv2.FONT_HERSHEY_DUPLEX, 0.88, (255, 255, 255), 2, cv2.LINE_AA)
-            _draw_particles(chart, entry_xy[0], entry_xy[1], t - 6.4, seed=77)
+                cv2.putText(chart, "ENTRY LONG", (bx0 + 14, by0 + 28), cv2.FONT_HERSHEY_DUPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
+            _draw_particles(chart, entry_xy[0], entry_xy[1], t - 11.0, seed=77)
 
-        if t >= 8.0:
-            zp = _ease_in_out((t - 8.0) / 1.2)
+        if t >= 12.4:
+            zp = _ease_in_out((t - 12.4) / 1.8)
             box_r = int(entry_xy[0] + (target_xy[0] + 95 - entry_xy[0]) * zp)
             ov = chart.copy()
-            cv2.rectangle(ov, (entry_xy[0], target_xy[1]), (box_r, entry_xy[1]), (165, 215, 130), -1)
-            cv2.rectangle(ov, (entry_xy[0], entry_xy[1]), (box_r, stop_xy[1]), (160, 155, 245), -1)
-            chart = cv2.addWeighted(ov, 0.34, chart, 0.66, 0)
-            cv2.line(chart, (entry_xy[0], target_xy[1]), (box_r, target_xy[1]), (100, 165, 30), 4, cv2.LINE_AA)
-            cv2.line(chart, (entry_xy[0], stop_xy[1]), (box_r, stop_xy[1]), (70, 70, 225), 4, cv2.LINE_AA)
+            cv2.rectangle(ov, (entry_xy[0], target_xy[1]), (box_r, entry_xy[1]), (135, 210, 120), -1)
+            cv2.rectangle(ov, (entry_xy[0], entry_xy[1]), (box_r, stop_xy[1]), (145, 140, 235), -1)
+            chart = cv2.addWeighted(ov, 0.18, chart, 0.82, 0)
+            cv2.line(chart, (entry_xy[0], target_xy[1]), (box_r, target_xy[1]), (85, 210, 110) if not is_light else (90, 155, 25), 2, cv2.LINE_AA)
+            cv2.line(chart, (entry_xy[0], stop_xy[1]), (box_r, stop_xy[1]), (110, 110, 235) if not is_light else (70, 70, 215), 2, cv2.LINE_AA)
             if zp > 0.55:
-                cv2.putText(chart, f"TARGET ({meta['target_price']:,.1f})", (entry_xy[0] + 18, target_xy[1] - 14), cv2.FONT_HERSHEY_DUPLEX, 0.82, (80, 140, 20), 2, cv2.LINE_AA)
-                cv2.putText(chart, f"STOP-LOSS ({meta['stop_price']:,.1f})", (entry_xy[0] + 18, stop_xy[1] + 34), cv2.FONT_HERSHEY_DUPLEX, 0.82, (60, 60, 210), 2, cv2.LINE_AA)
-            mx = entry_xy[0] - 26
-            cv2.arrowedLine(chart, (mx, entry_xy[1]), (mx, target_xy[1]), (210, 95, 35), 4, cv2.LINE_AA, tipLength=0.05)
-            cv2.putText(chart, f"R:R {meta['rr_ratio']:.1f}", (mx - 125, (entry_xy[1] + target_xy[1]) // 2), cv2.FONT_HERSHEY_DUPLEX, 0.78, (210, 95, 35), 2, cv2.LINE_AA)
-            cx, cy = _draw_dashed_line(chart, entry_xy, target_xy, (90, 90, 95) if is_light else (235, 240, 245), thickness=4, progress=zp)
-            if t < 9.5:
+                cv2.putText(chart, f"TARGET ({meta['target_price']:,.0f})", (entry_xy[0] + 16, target_xy[1] - 12), cv2.FONT_HERSHEY_DUPLEX, 0.72, (110, 245, 155) if not is_light else (70, 135, 20), 2, cv2.LINE_AA)
+                cv2.putText(chart, f"SL ({meta['stop_price']:,.0f})", (entry_xy[0] + 16, stop_xy[1] + 28), cv2.FONT_HERSHEY_DUPLEX, 0.68, (130, 135, 245) if not is_light else (60, 60, 210), 2, cv2.LINE_AA)
+            mx = entry_xy[0] - 24
+            cv2.arrowedLine(chart, (mx, entry_xy[1]), (mx, target_xy[1]), (65, 165, 245), 2, cv2.LINE_AA, tipLength=0.04)
+            cv2.putText(chart, f"R:R {meta['rr_ratio']:.1f}", (mx - 108, (entry_xy[1] + target_xy[1]) // 2), cv2.FONT_HERSHEY_DUPLEX, 0.68, (65, 165, 245), 2, cv2.LINE_AA)
+            cx, cy = _draw_dashed_line(chart, entry_xy, target_xy, (95, 100, 108) if is_light else (200, 215, 230), thickness=2, dash=12, gap=9, progress=zp)
+            if t < 14.3:
                 cursor_pos = (cx, cy)
 
-        # Phase 5 (Breakout Bar Replay, t >= 16.0s):
-        # Fade/dim the drawn trendlines, channel fill & dashed lines so the live running candles
-        # stand out razor-sharp, keeping only a clean Target line & subtle green hit-zone!
-        if t >= 16.0:
-            fade_p = _ease_in_out((t - 16.0) / 1.1)
-            draw_alpha = 1.0 - 0.76 * fade_p  # 1.0 -> 0.24 subtle ghost overlay
+        # Phase 5 (Breakout Bar Replay, t >= drop_t):
+        # Fade secondary drawings smoothly to 18% so live running candles + Target line are 100% hero!
+        if t >= drop_t:
+            fade_p = _ease_in_out((t - drop_t) / 1.4)
+            draw_alpha = 1.0 - 0.82 * fade_p
             chart = cv2.addWeighted(chart, draw_alpha, base_chart, 1.0 - draw_alpha, 0)
-            # Keep Target line & label crisp on top so the breakout hit is unmistakable
             box_r = target_xy[0] + 95
-            _draw_dashed_line(chart, (entry_xy[0] - 40, target_xy[1]), (box_r, target_xy[1]), (70, 235, 130) if not is_light else (80, 165, 30), thickness=3, progress=1.0)
-            cv2.putText(chart, f"TARGET {meta['target_price']:,.0f}", (entry_xy[0] + 18, target_xy[1] - 14), cv2.FONT_HERSHEY_DUPLEX, 0.86, (110, 255, 170) if not is_light else (60, 145, 20), 2, cv2.LINE_AA)
+            _draw_dashed_line(chart, (entry_xy[0] - 40, target_xy[1]), (box_r, target_xy[1]), (85, 235, 140) if not is_light else (75, 160, 25), thickness=2, progress=1.0)
+            cv2.putText(chart, f"TARGET {meta['target_price']:,.0f}", (entry_xy[0] + 16, target_xy[1] - 12), cv2.FONT_HERSHEY_DUPLEX, 0.80, (120, 255, 175) if not is_light else (60, 145, 20), 2, cv2.LINE_AA)
 
-        if t >= 20.0:
-            _draw_particles(chart, target_xy[0], target_xy[1], t - 20.0, seed=99)
-            _draw_particles(chart, target_xy[0] - 70, target_xy[1] + 15, t - 20.15, seed=101)
+        if t >= target_t:
+            _draw_particles(chart, target_xy[0], target_xy[1], t - target_t, seed=99)
+            _draw_particles(chart, target_xy[0] - 70, target_xy[1] + 15, t - (target_t + 0.15), seed=101)
         if cursor_pos:
             _draw_cursor(chart, cursor_pos[0], cursor_pos[1])
 
-        # Smooth 4-Stage Camera (combining full-overview + @easy.trading_ 7510589269275069714 breakout zoom):
-        # 1) Drawing (t < 6.0s): track the active drawing tip so every stroke stays 100% inside the frame.
-        # 2) Post-drawing overview (6.0s <= t < 16.0s): zoom OUT to 100% full chart overview.
-        # 3) Breakout Bar Replay (t >= 16.0s): fade trendlines & zoom IN right onto the running breakout candles
-        #    with subtle 3D tilt, chasing the live price rally straight into Target!
-        max_card_w, max_card_h = 1012, 1260
-        full_card_w = max_card_w
-        full_card_h = int(round(full_card_w * CH / CW))  # ~713px for 1960x1380 -> 100% full chart
-
+        # Silky-smooth 4-Stage Camera with low-pass exponential damping (zero abrupt snaps!)
         if cursor_pos is not None:
             active_x, active_y = float(cursor_pos[0]), float(cursor_pos[1])
-        elif t < 6.4:
+        elif t < 10.2:
             active_x = float((res_p0[0] + res_p1[0]) * 0.5)
             active_y = float((res_p0[1] + sup_p1[1]) * 0.5)
         else:
             active_x, active_y = CW * 0.5, CH * 0.5
 
-        tilt_px = 0.0
-        if t < 6.0:
-            # Stage 1: Zoomed in, tracking live drawing stroke
-            card_h = max_card_h
-            src_w = 1040.0
-            cam_x = max(560.0, min(CW - 560.0, active_x))
-            cam_y = max(520.0, min(CH - 520.0, active_y))
-        elif t < 7.6:
-            # Stage 2a: Smooth zoom-out from active drawing region to 100% full chart overview
-            zoom_out_p = _ease_in_out((t - 6.0) / 1.6)
-            sx = max(560.0, min(CW - 560.0, float((res_p0[0] + res_p1[0]) * 0.5)))
-            sy = max(520.0, min(CH - 520.0, float((res_p0[1] + sup_p1[1]) * 0.5)))
-            cam_x = sx + (CW * 0.5 - sx) * zoom_out_p
-            cam_y = sy + (CH * 0.5 - sy) * zoom_out_p
-            card_h = int(round(max_card_h + (full_card_h - max_card_h) * zoom_out_p))
-            src_w = 1040.0 + (CW - 1040.0) * zoom_out_p
-        elif t < 16.0:
-            # Stage 2b: Hold 100% full chart overview (Entry/SL/Target + SecondBrain card)
-            cam_x, cam_y = CW * 0.5, CH * 0.5
-            card_h = full_card_h
-            src_w = float(CW)
+        if t < 9.6:
+            tgt_card_h = float(max_card_h)
+            tgt_src_w = 1100.0
+            tgt_cam_x = max(580.0, min(CW - 580.0, active_x))
+            tgt_cam_y = max(520.0, min(CH - 520.0, active_y))
+            tgt_tilt = 0.0
+            lerp_a = 0.085
+        elif t < 11.4:
+            zoom_out_p = _ease_in_out((t - 9.6) / 1.8)
+            tgt_cam_x = CW * 0.5
+            tgt_cam_y = CH * 0.5
+            tgt_card_h = max_card_h + (full_card_h - max_card_h) * zoom_out_p
+            tgt_src_w = 1100.0 + (CW - 1100.0) * zoom_out_p
+            tgt_tilt = 0.0
+            lerp_a = 0.11
+        elif t < drop_t:
+            tgt_cam_x, tgt_cam_y = CW * 0.5, CH * 0.5
+            tgt_card_h = float(full_card_h)
+            tgt_src_w = float(CW)
+            tgt_tilt = 0.0
+            lerp_a = 0.12
         else:
-            # Stage 3: Breakout Bar Replay — smoothly zoom IN onto the running candles & chase them to Target!
-            zoom_in_p = _ease_in_out(min(1.0, (t - 16.0) / 1.35))
-            chase_p = _ease_in_out(min(1.0, (t - 16.0) / 4.2))
-            # Live breakout focus point moves from Entry -> midpoint -> Target as candles surge upward
-            live_x = entry_xy[0] + (target_xy[0] - entry_xy[0]) * (0.25 + 0.72 * chase_p)
-            live_y = entry_xy[1] + (target_xy[1] - entry_xy[1]) * (0.20 + 0.75 * chase_p)
-            cam_x = CW * 0.5 + (live_x - CW * 0.5) * zoom_in_p
-            cam_y = CH * 0.5 + (live_y - CH * 0.5) * zoom_in_p
-            card_h = int(round(full_card_h + (max_card_h - full_card_h) * zoom_in_p))
-            # Close-up width (~760px out of 1960px = ~2.6x zoom) so every running candle is big & crisp!
-            src_w = float(CW) + (760.0 - float(CW)) * zoom_in_p
-            tilt_px = 26.0 * zoom_in_p
+            zoom_in_p = _ease_in_out(min(1.0, (t - drop_t) / 1.8))
+            chase_p = _ease_in_out(min(1.0, (t - drop_t) / 4.9))
+            live_x = entry_xy[0] + (target_xy[0] - entry_xy[0]) * (0.22 + 0.75 * chase_p)
+            live_y = entry_xy[1] + (target_xy[1] - entry_xy[1]) * (0.18 + 0.78 * chase_p)
+            tgt_cam_x = CW * 0.5 + (live_x - CW * 0.5) * zoom_in_p
+            tgt_cam_y = CH * 0.5 + (live_y - CH * 0.5) * zoom_in_p
+            tgt_card_h = full_card_h + (max_card_h - full_card_h) * zoom_in_p
+            tgt_src_w = float(CW) + (780.0 - float(CW)) * zoom_in_p
+            tgt_tilt = 22.0 * zoom_in_p
+            lerp_a = 0.10
+
+        sm_cam_x += (tgt_cam_x - sm_cam_x) * lerp_a
+        sm_cam_y += (tgt_cam_y - sm_cam_y) * lerp_a
+        sm_src_w += (tgt_src_w - sm_src_w) * lerp_a
+        sm_card_h += (tgt_card_h - sm_card_h) * lerp_a
+        sm_tilt += (tgt_tilt - sm_tilt) * lerp_a
 
         card_w = max_card_w
+        card_h = int(round(sm_card_h))
+        src_w = sm_src_w
+        tilt_px = sm_tilt
         src_h = min(float(CH), src_w * (card_h / card_w))
         half_w, half_h = src_w * 0.5, src_h * 0.5
-        cam_x = max(half_w, min(CW - half_w, cam_x))
-        cam_y = max(half_h, min(CH - half_h, cam_y))
+        cam_x = max(half_w, min(CW - half_w, sm_cam_x))
+        cam_y = max(half_h, min(CH - half_h, sm_cam_y))
         src = np.float32([
             [cam_x - half_w, cam_y - half_h],
             [cam_x + half_w, cam_y - half_h],
@@ -1612,9 +1760,9 @@ def render_chart_replay(
         ])
         crop = cv2.warpPerspective(chart, cv2.getPerspectiveTransform(src, dst), (card_w, card_h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
         # Brief cinematic RGB chromatic pop when candles smash into Target!
-        if 19.9 <= t <= 20.8:
-            pop = math.sin(((t - 19.9) / 0.9) * math.pi)
-            shift = max(2, int(round(8 * pop)))
+        if target_t - 0.1 <= t <= target_t + 0.8:
+            pop = math.sin(((t - (target_t - 0.1)) / 0.9) * math.pi)
+            shift = max(2, int(round(7 * pop)))
             b, g, r = cv2.split(crop)
             r_s = np.roll(r, shift, axis=1)
             b_s = np.roll(b, -shift, axis=1)
@@ -1623,7 +1771,6 @@ def render_chart_replay(
         outer_bg = (229, 231, 235) if is_light else (15, 23, 42)
         pil_frame = Image.new("RGBA", (width, height), (*outer_bg, 255))
         draw = ImageDraw.Draw(pil_frame)
-        # Center the floating TradingView card smoothly inside the stage (y=220..1500)
         stage_top, stage_h = 220, 1280
         cx0 = (width - card_w) // 2
         cy0 = stage_top + (stage_h - card_h) // 2
@@ -1637,38 +1784,48 @@ def render_chart_replay(
         # Top crisp title bar
         draw.rounded_rectangle((38, 84, width - 38, 192), radius=24, fill=(15, 23, 42, 245), outline=(37, 99, 235, 255), width=3)
         draw.text((70, 102), f"TRADINGVIEW CHART THẬT • {meta['date_label']}", fill=(56, 189, 248, 255), font=_font(20, True))
-        draw.text((70, 134), title, fill=(255, 255, 255, 255), font=_font(33, True))
+        draw.text((70, 134), title, fill=(255, 255, 255, 255), font=_font(32, True))
 
-        if t < 6.4:
-            mood, react_txt, react_col = "thinking", f"Dò nến thật {meta['symbol']}...", (14, 165, 233, 255)
-        elif t < 11.8:
-            mood, react_txt, react_col = "alert", f"Entry {meta['entry_price']:,.1f} | R:R {meta['rr_ratio']:.1f}:1", (236, 72, 153, 255)
-        elif t < 16.0:
-            mood, react_txt, react_col = "explain", "Quy tắc từ SecondBrain", (124, 58, 237, 255)
-        elif t < 20.0:
+        if t < 11.0:
+            mood, react_txt, react_col = "thinking", f"Dò cấu trúc nến {meta['symbol']}...", (14, 165, 233, 255)
+        elif t < 15.2:
+            mood, react_txt, react_col = "alert", f"Entry {meta['entry_price']:,.0f} | R:R {meta['rr_ratio']:.1f}:1", (236, 72, 153, 255)
+        elif t < drop_t:
+            mood, react_txt, react_col = "explain", "Phân tích mô hình • TungDiLac", (124, 58, 237, 255)
+        elif t < target_t:
             mood, react_txt, react_col = "alert", "Bar Replay: Phá vỡ thật!", (245, 158, 11, 255)
         else:
-            mood, react_txt, react_col = "celebrate", f"CHẠM TARGET {meta['target_price']:,.1f}!", (22, 163, 74, 255)
+            mood, react_txt, react_col = "celebrate", f"CHẠM TARGET {meta['target_price']:,.0f}!", (22, 163, 74, 255)
 
-        pil_frame.alpha_composite(_draw_trader_character(mood, size=200, bounce=(t * 1.4) % 1.0), (42, height - 355))
+        pil_frame.alpha_composite(_draw_trader_character(mood, size=200, bounce=(t * 1.3) % 1.0), (42, height - 355))
         draw.rounded_rectangle((256, height - 295, width - 42, height - 210), radius=24, fill=(15, 23, 42, 242), outline=react_col, width=4)
         draw.text((286, height - 270), react_txt, fill=(255, 255, 255, 255), font=_font(31, True))
-        draw.text((258, height - 188), "Ghi chú đầy đủ tại cxtungai.github.io/SecondBrain", fill=(71, 85, 105, 255) if is_light else (148, 163, 184, 255), font=_font(23, True))
+        draw.text((258, height - 188), "@TungDiLac • Kiến thức Trading & Tài chính", fill=(71, 85, 105, 255) if is_light else (148, 163, 184, 255), font=_font(23, True))
 
-        if 11.8 <= t <= 15.8:
-            kw, kh = 860, 1020
+        if 15.2 <= t <= 20.6:
+            kw, kh = 900, 1120
             card_title = meta.get("pattern_name", "MÔ HÌNH CỜ TĂNG • BULLISH FLAG")
-            card_im = _draw_knowledge_card(kw, kh, (t - 12.1) / 3.3, card_title, f"SECONDBRAIN • {meta['symbol']} {meta['interval'].upper()}", bullets)
-            if t < 12.25:
-                sc, x_off = _ease_out_back((t - 11.8) / 0.45), int((1.0 - min(1.0, _ease_out_back((t - 11.8) / 0.45))) * -320)
-            elif t > 15.4:
-                op = _ease_in_out((t - 15.4) / 0.4)
-                sc, x_off = max(0.2, 1.0 - 0.6 * op), int(op * 750)
+            card_im = _draw_knowledge_card(
+                kw,
+                kh,
+                (t - 15.6) / 4.4,
+                card_title,
+                f"TungDiLac • {meta['symbol']} {meta['interval'].upper()}",
+                bullets,
+                sections=meta.get("card_sections") or None,
+                dual_ihs_flag=neck_xy is not None,
+            )
+            if t < 15.75:
+                ep_c = _ease_out_back((t - 15.2) / 0.55)
+                sc, x_off = ep_c, int((1.0 - min(1.0, ep_c)) * -300)
+            elif t > 20.05:
+                op = _ease_in_out((t - 20.05) / 0.55)
+                sc, x_off = max(0.2, 1.0 - 0.55 * op), int(op * 740)
             else:
                 sc, x_off = 1.0, 0
             nw, nh = max(40, int(kw * sc)), max(40, int(kh * sc))
-            pil_frame = Image.alpha_composite(pil_frame, Image.new("RGBA", (width, height), (15, 23, 42, 115)))
-            pil_frame.alpha_composite(card_im.resize((nw, nh), Image.LANCZOS), ((width - nw) // 2 + x_off, (height - nh) // 2 - 40))
+            pil_frame = Image.alpha_composite(pil_frame, Image.new("RGBA", (width, height), (15, 23, 42, 125)))
+            pil_frame.alpha_composite(card_im.resize((nw, nh), Image.LANCZOS), ((width - nw) // 2 + x_off, (height - nh) // 2 - 30))
 
         writer.write(cv2.cvtColor(np.array(pil_frame.convert("RGB")), cv2.COLOR_RGB2BGR))
 

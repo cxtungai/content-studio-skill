@@ -4,7 +4,8 @@
   "pole_top": ["2024-03-14", "high"],
   "res_anchors": [["2024-03-14", "high"], ["2024-07-29", "high"]],
   "sup_anchors": [["2024-05-01", "low"], ["2024-09-06", "low"]],
-  "neckline": [["2024-07-29", "high"], ["2024-10-14", "close"]],
+  "neckline": [["2024-07-29", "high"], ["2024-08-25", "high"]],
+  "neckline_extend": true,
   "breakout_date": "2024-10-14",
   "entry_price": 66084,
   "stop_price": 58500,
@@ -25,5 +26,19 @@
     ["2024-08-05", "low", "HEAD", "below"],
     ["2024-09-06", "low", "R.SHOULDER", "below"],
     ["2024-10-10", "low", "RETEST", "below"]
+  ],
+  "card_sections": [
+    [
+      "1. Cờ Tăng (Bullish Flag • Tiếp diễn xu hướng)",
+      "Sau cán cờ tăng mạnh +86.5%, giá nén trong kênh song song dốc xuống với khối lượng giảm dần — phe bán suy yếu, chờ bứt phá tiếp diễn."
+    ],
+    [
+      "2. Vai Đầu Vai Ngược (Inverse H&S • Đảo chiều pha chỉnh)",
+      "Tạo 3 đáy Vai Trái (05/07) → Đầu (05/08) → Vai Phải (06/09) ngay trong lòng lá cờ; phá đường cổ Neckline (29/07–25/08) rồi Retest thành công."
+    ],
+    [
+      "3. Hợp lưu 2 mô hình (Confluence Breakout)",
+      "Khi giá vừa phá Neckline vừa vượt cạnh trên Cờ Tăng tại $66,084 → xung lực tăng nhân đôi, hướng thẳng mục tiêu $97,500 (R:R 4.1:1)."
+    ]
   ]
 }
