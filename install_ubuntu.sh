@@ -38,5 +38,5 @@ ffmpeg -version | head -n 1
 echo ""
 echo "============================================================"
 echo "  HOÀN TẤT! Chạy thử video Wyckoff mẫu:"
-echo "  .venv/bin/python skills/content-studio/scripts/chart_replay.py --pattern wyckoff_accumulation --theme dark_neon --out output/wyckoff_9x16.mp4"
+echo "  .venv/bin/python skills/content-studio/scripts/chart_replay.py --pattern wyckoff_accumulation --theme dark_neon --music vn_tai_sinh --out output/wyckoff_9x16.mp4"
 echo "============================================================"

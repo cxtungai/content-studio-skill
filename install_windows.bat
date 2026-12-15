@@ -48,6 +48,6 @@ echo [4/4] Dang kiem tra lai he thong...
 echo.
 echo ============================================================
 echo   HOAN TAT! Chay thu video Wyckoff mau bang lenh:
-echo   .venv\Scripts\python.exe skills\content-studio\scripts\chart_replay.py --pattern wyckoff_accumulation --theme dark_neon --out output\wyckoff_9x16.mp4
+echo   .venv\Scripts\python.exe skills\content-studio\scripts\chart_replay.py --pattern wyckoff_accumulation --theme dark_neon --music vn_tai_sinh --out output\wyckoff_9x16.mp4
 echo ============================================================
 pause

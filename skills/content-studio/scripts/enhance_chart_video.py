@@ -305,7 +305,7 @@ def enhance_chart_video(
         draw.text((262, height - 190), caption, fill=(255, 255, 255, 255), font=_font(31, True))
         draw.text(
             (248, height - 102),
-            "Ghi chú đầy đủ tại cxtungai.github.io/SecondBrain",
+            "@TungDiLac • Kiến thức Trading & Tài chính",
             fill=(148, 163, 184, 255),
             font=_font(24, True),
         )
@@ -421,7 +421,7 @@ def render_raw_replay_easy_trading(
     title = overlay.get("title", "BTC/USDT (1D) • CỜ TĂNG")
     subtitle = overlay.get("subtitle", "TRADINGVIEW THẬT")
     card_title = overlay.get("card_title", "MÔ HÌNH CỜ TĂNG • BULLISH FLAG")
-    card_sub = overlay.get("card_subtitle", "SECONDBRAIN RESEARCH")
+    card_sub = overlay.get("card_subtitle", "TungDiLac • TRADING RESEARCH")
     card_bullets = overlay.get("card_bullets", ["Cấu trúc giá thật trên TradingView."])
 
     # Pre-load post-breakout frames sequentially for fast & smooth playback

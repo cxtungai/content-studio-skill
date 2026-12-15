@@ -13,6 +13,7 @@ import math
 import random
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.request
 import wave
@@ -389,7 +390,9 @@ def _render_tradingview_snapshots(
     """Render genuine TradingView Lightweight Charts PNG snapshots + extract exact pixel coords."""
     from playwright.sync_api import sync_playwright
 
-    chrome_bin = shutil.which("google-chrome") or "/home/ubuntu/.local/bin/google-chrome"
+    chrome_bin = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
+    if not chrome_bin and Path("/home/ubuntu/.local/bin/google-chrome").exists():
+        chrome_bin = "/home/ubuntu/.local/bin/google-chrome"
     is_light = theme == "tradingview_light"
 
     # Build full data arrays for Lightweight Charts
@@ -527,7 +530,10 @@ def _render_tradingview_snapshots(
     snaps: dict[int, np.ndarray] = {}
     coords: dict[str, Any] = {}
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=chrome_bin, headless=True, args=["--no-sandbox"])
+        launch_kwargs: dict[str, Any] = {"headless": True, "args": ["--no-sandbox"]}
+        if chrome_bin and Path(chrome_bin).exists():
+            launch_kwargs["executable_path"] = chrome_bin
+        browser = p.chromium.launch(**launch_kwargs)
         page = browser.new_page(viewport={"width": cw, "height": ch})
         page.goto(html_path.as_uri(), wait_until="networkidle")
         page.wait_for_timeout(350)
@@ -1280,7 +1286,7 @@ def _prepare_synced_music(
         cached = cache_dir / f"{spec.lower()}.mp3"
         if not cached.exists():
             subprocess.run(
-                ["yt-dlp", "-q", "-x", "--audio-format", "mp3", "--audio-quality", "0", "-o", str(cache_dir / f"{spec.lower()}.%(ext)s"), url],
+                [sys.executable, "-m", "yt_dlp", "-q", "-x", "--audio-format", "mp3", "--audio-quality", "0", "-o", str(cache_dir / f"{spec.lower()}.%(ext)s"), url],
                 check=True,
             )
         src_audio = cached
@@ -1289,7 +1295,7 @@ def _prepare_synced_music(
         cached = cache_dir / f"url_{key}.mp3"
         if not cached.exists():
             subprocess.run(
-                ["yt-dlp", "-q", "-x", "--audio-format", "mp3", "--audio-quality", "0", "-o", str(cache_dir / f"url_{key}.%(ext)s"), spec],
+                [sys.executable, "-m", "yt_dlp", "-q", "-x", "--audio-format", "mp3", "--audio-quality", "0", "-o", str(cache_dir / f"url_{key}.%(ext)s"), spec],
                 check=True,
             )
         src_audio = cached
