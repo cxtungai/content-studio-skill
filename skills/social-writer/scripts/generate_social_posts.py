@@ -6,12 +6,26 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import unicodedata
 import sys
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from knowledge import add_source_args, load_source, require_text, signed_caption
+
+
+def check_x_length(text, article_url):
+    # Count the canonical t.co link as 23; conservatively count other links
+    # and multi-codepoint emoji without collapsing their components.
+    text = unicodedata.normalize("NFC", text)
+    if article_url:
+        text = text.replace(article_url, "x" * 23)
+    weight = sum(1 if (ord(c) <= 0x10FF or 0x2000 <= ord(c) <= 0x200D
+                       or 0x2010 <= ord(c) <= 0x201F or 0x2032 <= ord(c) <= 0x2037)
+                 else 2 for c in text)
+    if weight > 280:
+        raise ValueError("Bài X vượt 280 ký tự sau khi thêm link, lưu ý và chữ ký. Hãy rút gọn nội dung.")
 
 
 def main() -> int:
@@ -26,7 +40,7 @@ def main() -> int:
     provenance, body_content = load_source(args)
     slug, article_url = provenance["source_slug"], provenance["web_url"]
     fields = {
-        "x": "Bài X ngắn gọn, 2-3 hashtag",
+        "x": "Bài X: tối đa 135 ký tự gồm hashtag, chưa tính link, lưu ý và chữ ký; tổng không quá 280",
         "threads": "Threads tự nhiên, đối thoại trực tiếp 90-140 từ",
         "short_video_title": "Tiêu đề video ngắn <= 70 ký tự",
         "short_video_caption": "Caption video ngắn kèm hashtag",
@@ -82,6 +96,8 @@ TRI THỨC SECONDBRAIN:
     posts = {**provenance, **{key: posts[key] for key in fields}}
     for key in fields.keys() - {"short_video_title", "cover_image_prompt"}:
         posts[key] = signed_caption(posts[key], provenance)
+    if "x" in posts:
+        check_x_length(posts["x"], article_url)
     out_dir = Path(args.out_dir).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 

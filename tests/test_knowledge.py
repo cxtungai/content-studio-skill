@@ -15,7 +15,7 @@ import read_secondbrain as reader
 import generate_social_posts as social
 import generate_script_grok as board
 import publish_social as publisher
-from knowledge import load_source
+from knowledge import load_source, signed_caption
 
 
 class KnowledgeTests(unittest.TestCase):
@@ -143,6 +143,14 @@ Example
                     with self.assertRaises(SystemExit):
                         publisher.main()
                     self.assertIn("Thiếu bản nháp cho: facebook", err.getvalue())
+
+    def test_x_length_after_signing(self):
+        source, _ = self.load(self.note)
+        url = source["web_url"]
+        social.check_x_length("a" * 256 + " " + url, url)
+        social.check_x_length(signed_caption("a" * 135, source), url)
+        with self.assertRaisesRegex(ValueError, "280"):
+            social.check_x_length(signed_caption("a" * 240, source), url)
 
     def test_publish_dry_run(self):
         with patch.object(sys, "argv", ["publish", "--type", "text", "--title", "Demo"]), \
