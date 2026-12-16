@@ -18,7 +18,7 @@ def expired(mode, until):
         raise ValueError("Bài trending thiếu hạn dùng hợp lệ (YYYY-MM-DD).") from None
 
 
-def read_note(root: Path, path: Path):
+def read_note(root: Path, path: Path, *, query="", include_draft=False):
     path = path.resolve()
     rel = path.relative_to(root.resolve())
     inbox = rel.parts[0] == "_inbox"
@@ -32,7 +32,9 @@ def read_note(root: Path, path: Path):
     if not isinstance(meta, dict) or not meta.get("title"):
         return None
     status = meta.get("status", "draft")
-    if status not in ("verified", "draft"):
+    if status not in ("verified", "draft") or (not include_draft and (inbox or status != "verified")):
+        return None
+    if query and not matches({"slug": path.stem, "title": meta["title"]}, query):
         return None
     research = meta.get("research") or {}
     mode = research.get("mode", "evergreen")

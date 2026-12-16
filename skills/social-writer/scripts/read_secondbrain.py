@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from knowledge import matches, read_note
+from knowledge import read_note
 
 
 def collect_notes(sb_dir: Path, query: str, include_draft: bool, limit: int, file=None):
@@ -21,10 +21,8 @@ def collect_notes(sb_dir: Path, query: str, include_draft: bool, limit: int, fil
     for path in paths:
         if not include_draft and "_inbox" in path.parts:
             continue
-        note = read_note(root, path)
-        if not note or (note["status"] != "verified" and not include_draft):
-            continue
-        if not query or matches(note, query):
+        note = read_note(root, path, query=query, include_draft=include_draft)
+        if note:
             notes.append(note)
     if query and len(notes) > 1:
         raise ValueError("Trùng tiêu đề, hãy chọn tệp cụ thể bằng --file.")

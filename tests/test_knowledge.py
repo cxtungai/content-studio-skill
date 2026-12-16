@@ -59,6 +59,14 @@ Example
         with self.assertRaises(ValueError):
             self.collect("Price Action")
 
+    def test_unfinished_trending_draft_does_not_block_lookup(self):
+        (self.kb / "other.md").write_text(
+            "---\ntitle: Other\nstatus: draft\nresearch: {mode: trending}\n---\nDraft", encoding="utf-8")
+        self.assertEqual(self.collect(), [self.note])
+        self.assertEqual(self.collect(draft=True), [self.note])
+        with self.assertRaises(ValueError):
+            self.collect("other", draft=True)
+
     def test_file_policy(self):
         for status in ("draft", "outdated"):
             self.path.write_text(f"---\ntitle: PA\nstatus: {status}\n---\ntext", encoding="utf-8")
