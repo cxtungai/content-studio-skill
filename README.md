@@ -1,62 +1,65 @@
-# Content Studio Skill v3
+# Content Studio Skills (`TungDiLac`)
 
-Bộ **Agent Skill độc lập** đọc tri thức đã duyệt (`verified`) từ repo [`SecondBrain`](https://github.com/cxtungai/SecondBrain) để vận hành trọn quy trình nội dung đa kênh với **Grok (`XAI_API_KEY`) làm mặc định**:
+Bộ **4 Agent Skill độc lập** cho **Claude Code / Codex**, đọc tri thức đã duyệt (`verified`) từ kho [`SecondBrain`](https://github.com/cxtungai/SecondBrain) và dùng thống nhất chữ ký **`TungDiLac`**:
 
-1. **Dựng Video Chart Replay TradingView thật (`chart_replay.py`, 0đ API):** Dữ liệu nến lịch sử thật (Binance/Yahoo) hoặc chart mô phỏng siêu thực theo tri thức `SecondBrain` (`--pattern wyckoff_accumulation`), vẽ nét mảnh phân cấp Chính/Phụ bằng **icon cây bút phát sáng**, nhạc trending VN (`vn_tai_sinh`, `vn_cat_doi`) tự khớp bass drop + **SFX từng điểm chạm**, thẻ popup giải thích đa mô hình và chữ ký thương hiệu **`TungDiLac`**.
-2. **Tạo bài viết Social đa kênh** (`generate_social_posts.py`): Facebook, X (Twitter), Threads, LinkedIn + Caption video ngắn, bám 100% số liệu nguồn, gắn chữ ký `TungDiLac` và phễu điều hướng về web `SecondBrain`.
-3. **Dựng Video Whiteboard Hand-Draw 9:16 & 16:9** (`generate_script_grok.py` + `render_video.py`): Bàn tay vẽ dần từng nét khớp 1-1 lời đọc (`8–12 giây/cảnh`), chuyển cảnh mượt tan nền trắng, lồng tiếng Việt Edge TTS.
-4. **Gửi duyệt & Auto-Post đa nền tảng** (`notify_telegram.py` + `publish_social.py`): Hỗ trợ đăng **Bài viết chữ**, **Bài viết ảnh/carousel** và **Video MP4** qua Upload-Post (TikTok, YouTube, Instagram, Facebook, X, Threads, LinkedIn) với **khóa duyệt bắt buộc `--confirm`** (không có `--confirm` chỉ chạy `DRY_RUN` xem trước).
+| Skill | Thư mục | Chức năng chuyên biệt |
+| :--- | :--- | :--- |
+| **`social-writer`** | `skills/social-writer/` | Đọc `SecondBrain` (cả bài hoặc 1 khối `K01`) → viết bài Facebook, X, Threads, LinkedIn & caption video ngắn. |
+| **`whiteboard-video`** | `skills/whiteboard-video/` | Dựng video vẽ tay thuyết minh 9:16 & 16:9 cho **mọi chủ đề tri thức tổng hợp** (tâm lý, vĩ mô, quản lý vốn, tư duy, AI...). |
+| **`chart-replay`** | `skills/chart-replay/` | **Chỉ dành cho Phân tích Kỹ thuật biểu đồ nến** (nến thật Binance/Yahoo & chart mô phỏng TradingView, 0đ API, kiểm duyệt trendline bằng `--dump-pivots` + `--preview-png`, bút vẽ phát sáng, nhạc VN + SFX). |
+| **`social-publisher`** | `skills/social-publisher/` | Tùy chọn gửi nháp Telegram & đăng đa kênh (chỉ đăng khi có khóa `--confirm`). |
+
+## Quy tắc lấy Cả bài vs Tách 1 khối (`K01, K02...`)
+
+- **Tách 1 khối (`K01`, `K02`...):** Dùng cho **Video ngắn 9:16**, **X / Threads**, **1 video Chart Replay** (mỗi sản phẩm truyền đúng 1 ý trọng tâm).
+- **Lấy cả bài (Full Note):** Dùng cho **Facebook / LinkedIn bài dài**, **Video ngang 16:9**, **Bài Web SEO**.
 
 ## Cài đặt 1 chạm (Windows & Ubuntu VPS)
 
 ### Windows (Máy cá nhân & Windows Server)
 1. Cài sẵn [Python 3.10+](https://www.python.org/downloads/) *(nhớ tick **Add Python to PATH**)* và [Git](https://git-scm.com/downloads/win).
-2. Tải repo này về rồi bấm đúp **`install_windows.bat`** (tự cài FFmpeg qua `winget`, tạo `.venv`, cài thư viện và tải Chromium cho TradingView Chart Replay).
+2. Tải repo về rồi bấm đúp **`install_windows.bat`** (tự cài FFmpeg, tạo `.venv`, cài thư viện và tải Chromium).
 
-### Ubuntu / Linux VPS
+### Ubuntu / Linux VPS (hoặc cài 4 skill vào Claude Code / Codex)
 ```bash
 git clone https://github.com/cxtungai/content-studio-skill.git
 cd content-studio-skill
 bash install_ubuntu.sh
 ```
+*(Nếu máy đã có sẵn môi trường và chỉ muốn gắn 4 skill vào `~/.claude/skills/` và `~/.agents/skills/`, chạy `bash install.sh`.)*
 
-### Chạy thử video Chart Replay (0đ API)
+## Quy trình chống kẻ lệch Trendline trong `chart-replay`
+
 ```bash
-# 1) Chart thật BTC/USDT Vai Đầu Vai Ngược + Cờ Tăng (nhạc VN + SFX từng điểm):
-# Ubuntu / macOS:
-.venv/bin/python skills/content-studio/scripts/chart_replay.py \
+# Bước 1: In bảng ngày/giá đỉnh-đáy OHLCV thật để khóa điểm vẽ chuẩn 100%
+.venv/bin/python skills/chart-replay/scripts/chart_replay.py \
   --symbol BTCUSDT --interval 1d --start-date 25/01/2024 --end-date 21/11/2024 \
-  --anchors-json skills/content-studio/examples/btc_2024_ihs_flag_anchors.json \
+  --dump-pivots
+
+# Bước 2: Xuất ảnh tĩnh kiểm tra toàn bộ trendline/neckline trong ~2 giây TRƯỚC khi dựng video
+.venv/bin/python skills/chart-replay/scripts/chart_replay.py \
+  --symbol BTCUSDT --interval 1d --start-date 25/01/2024 --end-date 21/11/2024 \
+  --anchors-json skills/chart-replay/examples/btc_2024_ihs_flag_anchors.json \
+  --theme dark_neon --preview-png output/preview_btc.png
+
+# Bước 3: Sau khi duyệt ảnh preview chuẩn 100%, render video 9:16 hoàn chỉnh (30s • 0đ API)
+.venv/bin/python skills/chart-replay/scripts/chart_replay.py \
+  --symbol BTCUSDT --interval 1d --start-date 25/01/2024 --end-date 21/11/2024 \
+  --anchors-json skills/chart-replay/examples/btc_2024_ihs_flag_anchors.json \
   --title "BTC/USDT (1D) • VAI ĐẦU VAI NGƯỢC + CỜ TĂNG" \
   --theme dark_neon --music vn_tai_sinh \
   --out output/btc_ihs_flag_9x16.mp4
 
-# Windows (CMD / PowerShell):
-.venv\Scripts\python.exe skills\content-studio\scripts\chart_replay.py ^
-  --symbol BTCUSDT --interval 1d --start-date 25/01/2024 --end-date 21/11/2024 ^
-  --anchors-json skills\content-studio\examples\btc_2024_ihs_flag_anchors.json ^
-  --title "BTC/USDT (1D) • VAI ĐẦU VAI NGƯỢC + CỜ TĂNG" ^
-  --theme dark_neon --music vn_tai_sinh ^
-  --out output\btc_ihs_flag_9x16.mp4
-
-# 2) Chart mô phỏng Wyckoff Tích lũy (0đ):
-.venv/bin/python skills/content-studio/scripts/chart_replay.py \
+# Chart mô phỏng Wyckoff Tích lũy (0đ API):
+.venv/bin/python skills/chart-replay/scripts/chart_replay.py \
   --pattern wyckoff_accumulation --theme dark_neon --music vn_cat_doi \
   --out output/wyckoff_9x16.mp4
 ```
 
-### Biến môi trường tùy chọn (chỉ cần khi viết bài social / gửi Telegram / auto-post)
+## Biến môi trường tùy chọn
 ```bash
 export SECONDBRAIN_DIR="/duong/dan/toi/SecondBrain"
-export XAI_API_KEY="xai-..."              # Grok (kịch bản + bài social + ảnh grok-imagine-image)
-export TELEGRAM_BOT_TOKEN="..."           # Gửi bản nháp duyệt qua Telegram
-export UPLOAD_POST_API_KEY="..."          # Đăng đa kênh khi bạn xác nhận --confirm
+export XAI_API_KEY="xai-..."              # Grok (chỉ cần khi viết bài social / kịch bản whiteboard)
+export TELEGRAM_BOT_TOKEN="..."           # Tùy chọn sau này khi bật social-publisher
+export UPLOAD_POST_API_KEY="..."          # Tùy chọn sau này khi bật auto-post (--confirm)
 ```
-
-## Chế độ ảnh (`--image-mode`)
-
-- `grok` *(Mặc định khi có `XAI_API_KEY`)*: `grok-imagine-image` (dùng chung quỹ tuần gói Grok Plus/Premium hoặc $0,02/ảnh 2K).
-- `openai`: `gpt-image-2` (thêm `--batch` để giảm 50% giữ ảnh full `1536×1024`, hoặc `--grid-2x2` nhanh).
-- `custom`: Thư mục ảnh PNG có sẵn (`--assets-dir`).
-- `svg` (**0đ**): Xuất khung hình HTML/SVG qua Chrome headless.
-- `auto`: Tự ưu tiên `custom` → `grok` → `openai` → `svg`.

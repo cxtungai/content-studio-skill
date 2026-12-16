@@ -37,6 +37,7 @@ ffmpeg -version | head -n 1
 
 echo ""
 echo "============================================================"
-echo "  HOÀN TẤT! Chạy thử video Wyckoff mẫu:"
-echo "  .venv/bin/python skills/content-studio/scripts/chart_replay.py --pattern wyckoff_accumulation --theme dark_neon --music vn_tai_sinh --out output/wyckoff_9x16.mp4"
+echo "  HOÀN TẤT! Đã cài 4 skill độc lập (social-writer, whiteboard-video, chart-replay, social-publisher)."
+echo "  Chạy thử ảnh xem trước trendline (2 giây):"
+echo "  .venv/bin/python skills/chart-replay/scripts/chart_replay.py --symbol BTCUSDT --interval 1d --start-date 25/01/2024 --end-date 21/11/2024 --anchors-json skills/chart-replay/examples/btc_2024_ihs_flag_anchors.json --theme dark_neon --preview-png output/preview_btc.png"
 echo "============================================================"

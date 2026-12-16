@@ -386,6 +386,7 @@ def _render_tradingview_snapshots(
     tmp_dir: Path,
     cw: int = 1960,
     ch: int = 1380,
+    preview_only: bool = False,
 ) -> tuple[dict[int, np.ndarray], dict[str, Any]]:
     """Render genuine TradingView Lightweight Charts PNG snapshots + extract exact pixel coords."""
     from playwright.sync_api import sync_playwright
@@ -565,7 +566,8 @@ def _render_tradingview_snapshots(
 
         # Capture crisp TradingView screenshots for pre-breakout + each Bar Replay candle
         bi = meta["breakout_idx"]
-        for count in range(bi, len(window) + 1):
+        counts = [bi] if preview_only else list(range(bi, len(window) + 1))
+        for count in counts:
             page.evaluate(f"window.setReplayCount({count})")
             page.wait_for_timeout(45)
             png_bytes = page.screenshot(type="png")
@@ -1881,9 +1883,98 @@ def render_chart_replay(
     return out_mp4
 
 
+def dump_real_pivots(
+    symbol: str = "BTCUSDT",
+    interval: str = "1d",
+    start_date: str = "",
+    end_date: str = "",
+    radius: int = 3,
+) -> None:
+    """Print real OHLCV local swing highs & lows so agents/users can pick exact anchor dates with zero drift."""
+    ks, disp_symbol, exchange = _fetch_real_ohlcv(symbol, "1d" if interval == "auto" else interval, start_date=start_date, end_date=end_date)
+    n = len(ks)
+    print(f"=== REAL SWING PIVOTS: {disp_symbol} ({interval}, {exchange}) | {n} bars ===")
+    pivots: list[tuple[str, str, float, float, float]] = []
+    for i in range(radius, n - radius):
+        hi_w = max(ks[k][2] for k in range(i - radius, i + radius + 1))
+        lo_w = min(ks[k][3] for k in range(i - radius, i + radius + 1))
+        dt = datetime.datetime.fromtimestamp(ks[i][0], datetime.timezone.utc).strftime("%Y-%m-%d")
+        if ks[i][2] >= hi_w:
+            pivots.append((dt, "HIGH", ks[i][2], ks[i][3], ks[i][4]))
+        if ks[i][3] <= lo_w:
+            pivots.append((dt, "LOW ", ks[i][2], ks[i][3], ks[i][4]))
+    for dt, kind, h, l, c in pivots:
+        print(f"  {dt} | {kind} | H={h:,.2f}  L={l:,.2f}  C={c:,.2f}")
+
+
+def render_preview_png(
+    out_png: Path,
+    symbol: str = "BTCUSDT",
+    interval: str = "auto",
+    theme: str = "dark_neon",
+    start_date: str = "",
+    end_date: str = "",
+    anchors: dict[str, Any] | None = None,
+    pattern: str = "flag",
+) -> Path:
+    """Fast ~2s overview PNG preview showing all trendlines, neckline, swings & Entry/SL/Target before rendering video."""
+    if pattern.lower() in ("wyckoff", "wyckoff_accumulation"):
+        window, meta = _build_simulated_wyckoff_accumulation(symbol=symbol, interval="1d" if interval == "auto" else interval)
+    else:
+        window, meta = _select_best_timeframe_setup(symbol=symbol, interval=interval, start_date=start_date, end_date=end_date, anchors=anchors)
+
+    CW, CH = 1960, 1380
+    is_light = theme == "tradingview_light"
+    with tempfile.TemporaryDirectory(prefix="tv_prev_") as td:
+        snaps, coords = _render_tradingview_snapshots(window, meta, theme, Path(td), cw=CW, ch=CH, preview_only=True)
+
+    chart = snaps[meta["breakout_idx"]].copy()
+    swings_xy = coords["flag_swings"]
+    res_p0, res_p1 = coords["res_line"]
+    sup_p0, sup_p1 = coords["sup_line"]
+    neck_xy = coords.get("neckline")
+    entry_xy, stop_xy, target_xy = coords["entry_xy"], coords["stop_xy"], coords["target_xy"]
+
+    zig_col = (55, 75, 140) if is_light else (185, 210, 245)
+    res_col = (45, 95, 200) if is_light else (72, 210, 165)
+    sup_col = (45, 95, 200) if is_light else (70, 195, 235)
+    neck_col = (210, 100, 15) if is_light else (55, 195, 255)
+
+    for si in range(len(swings_xy) - 1):
+        _draw_dashed_line(chart, swings_xy[si], swings_xy[si + 1], zig_col, thickness=2, dash=11, gap=8, progress=1.0)
+    poly = np.array([res_p0, res_p1, sup_p1, sup_p0], dtype=np.int32)
+    ov = chart.copy()
+    cv2.fillPoly(ov, [poly], (175, 215, 245) if is_light else (110, 45, 130))
+    chart = cv2.addWeighted(ov, 0.11, chart, 0.89, 0)
+    cv2.line(chart, res_p0, res_p1, res_col, 2, cv2.LINE_AA)
+    cv2.line(chart, sup_p0, sup_p1, sup_col, 2, cv2.LINE_AA)
+    cv2.putText(chart, "Flag Resistance", (res_p0[0] + 18, res_p0[1] - 12), cv2.FONT_HERSHEY_DUPLEX, 0.68, res_col, 1, cv2.LINE_AA)
+    cv2.putText(chart, "Flag Support", (sup_p0[0] + 15, sup_p0[1] + 28), cv2.FONT_HERSHEY_DUPLEX, 0.68, sup_col, 1, cv2.LINE_AA)
+    if neck_xy is not None:
+        _draw_dashed_line(chart, neck_xy[0], neck_xy[1], neck_col, thickness=3, dash=14, gap=8, progress=1.0)
+        cv2.putText(chart, "NECKLINE (H&S)", (max(16, neck_xy[0][0] - 10), max(36, neck_xy[0][1] - 18)), cv2.FONT_HERSHEY_DUPLEX, 0.65, neck_col, 2, cv2.LINE_AA)
+    for (ex, ey), lbl, pos in coords.get("event_labels", []):
+        dy = -34 if pos == "above" else 36
+        cv2.circle(chart, (ex, ey), 6, (35, 110, 235), -1, cv2.LINE_AA)
+        cv2.putText(chart, lbl, (max(12, ex - 45), max(24, ey + dy)), cv2.FONT_HERSHEY_DUPLEX, 0.56, (255, 255, 255) if not is_light else (20, 20, 30), 1, cv2.LINE_AA)
+    box_r = target_xy[0] + 95
+    cv2.circle(chart, entry_xy, 12, (45, 28, 175), -1, cv2.LINE_AA)
+    cv2.putText(chart, f"ENTRY {meta['entry_price']:,.0f}", (entry_xy[0] + 18, entry_xy[1] + 6), cv2.FONT_HERSHEY_DUPLEX, 0.68, (255, 255, 255) if not is_light else (45, 28, 175), 2, cv2.LINE_AA)
+    cv2.line(chart, (entry_xy[0], target_xy[1]), (box_r, target_xy[1]), (85, 210, 110), 2, cv2.LINE_AA)
+    cv2.line(chart, (entry_xy[0], stop_xy[1]), (box_r, stop_xy[1]), (110, 110, 235), 2, cv2.LINE_AA)
+    cv2.putText(chart, f"TARGET {meta['target_price']:,.0f} (R:R {meta['rr_ratio']:.1f}:1)", (entry_xy[0] + 16, target_xy[1] - 12), cv2.FONT_HERSHEY_DUPLEX, 0.72, (110, 245, 155) if not is_light else (60, 140, 20), 2, cv2.LINE_AA)
+    cv2.putText(chart, f"SL {meta['stop_price']:,.0f}", (entry_xy[0] + 16, stop_xy[1] + 28), cv2.FONT_HERSHEY_DUPLEX, 0.68, (130, 135, 245) if not is_light else (60, 60, 210), 2, cv2.LINE_AA)
+
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out_png), chart)
+    return out_png
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Render genuine TradingView 9:16 chart replay video from real BTC/USDT or XAU/USD candles.")
-    parser.add_argument("--out", required=True, help="Output MP4 path")
+    parser.add_argument("--out", default="", help="Output MP4 path (required unless --preview-png or --dump-pivots is used)")
+    parser.add_argument("--preview-png", default="", help="Fast ~2s overview PNG preview to verify trendlines/neckline BEFORE rendering video")
+    parser.add_argument("--dump-pivots", action="store_true", help="Print real OHLCV local swing highs & lows (date, high, low, close) to pick exact anchor points")
     parser.add_argument("--symbol", default="BTCUSDT", help="Symbol: BTCUSDT, XAUUSD, ETHUSDT, SOLUSDT")
     parser.add_argument("--interval", default="auto", help="Timeframe: auto, 1d, 4h, 1h, 15m, 5m (auto steps down if too few candles)")
     parser.add_argument("--start-date", default="", help="Optional start date (YYYY-MM-DD or DD/MM/YYYY), e.g. 2024-01-23")
@@ -1894,10 +1985,37 @@ def main() -> int:
     parser.add_argument("--title", default="", help="Optional custom title")
     parser.add_argument("--knowledge", default="", help="Optional /tmp/cs_knowledge.json from read_secondbrain.py")
     parser.add_argument("--music", default="mortals_funk", help="Hot music preset (vn_tai_sinh, vn_cat_doi, mortals_funk, memory_reboot, metamorphosis, cyberpunk, dangerous_phonk), local MP3/WAV path, URL (TikTok/SoundCloud), or 'synth'")
-    parser.add_argument("--music-drop-sec", type=float, default=0.0, help="Optional manual bass-drop timestamp in seconds (0 = auto-detect & sync to 16.0s breakout)")
+    parser.add_argument("--music-drop-sec", type=float, default=0.0, help="Optional manual bass-drop timestamp in seconds (0 = auto-detect & sync to 21.0s breakout)")
     parser.add_argument("--no-sfx", action="store_true", help="Disable point-synced sound effects (pivot pops, Entry ping, Breakout boom, Target chime)")
     parser.add_argument("--fps", type=int, default=30)
     args = parser.parse_args()
+
+    if args.dump_pivots:
+        dump_real_pivots(symbol=args.symbol, interval=args.interval, start_date=args.start_date, end_date=args.end_date)
+        if not args.preview_png and not args.out:
+            return 0
+
+    anchors = None
+    if args.anchors_json:
+        anchors = json.loads(Path(args.anchors_json).expanduser().resolve().read_text(encoding="utf-8"))
+
+    if args.preview_png:
+        prev_path = render_preview_png(
+            Path(args.preview_png).expanduser().resolve(),
+            symbol=args.symbol,
+            interval=args.interval,
+            theme=args.theme,
+            start_date=args.start_date,
+            end_date=args.end_date,
+            anchors=anchors,
+            pattern=args.pattern,
+        )
+        print(f"OK rendered 2s trendline preview PNG -> {prev_path}")
+        if not args.out:
+            return 0
+
+    if not args.out:
+        parser.error("--out is required when not using --preview-png or --dump-pivots alone")
 
     bullets = None
     if args.knowledge:
@@ -1906,10 +2024,6 @@ def main() -> int:
         blocks = kb.get("atomic_blocks") or []
         if blocks:
             bullets = [f"{b.get('id', '')}: {b.get('claim', '')}" for b in blocks[:4]]
-
-    anchors = None
-    if args.anchors_json:
-        anchors = json.loads(Path(args.anchors_json).expanduser().resolve().read_text(encoding="utf-8"))
 
     out_path = render_chart_replay(
         Path(args.out).expanduser().resolve(),

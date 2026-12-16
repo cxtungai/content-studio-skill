@@ -47,7 +47,9 @@ echo [4/4] Dang kiem tra lai he thong...
 
 echo.
 echo ============================================================
-echo   HOAN TAT! Chay thu video Wyckoff mau bang lenh:
-echo   .venv\Scripts\python.exe skills\content-studio\scripts\chart_replay.py --pattern wyckoff_accumulation --theme dark_neon --music vn_tai_sinh --out output\wyckoff_9x16.mp4
+echo   HOAN TAT! Repo gom 4 skill doc lap:
+echo   social-writer, whiteboard-video, chart-replay, social-publisher
+echo   Chay thu anh xem truoc trendline ^(2 giay^):
+echo   .venv\Scripts\python.exe skills\chart-replay\scripts\chart_replay.py --symbol BTCUSDT --interval 1d --start-date 25/01/2024 --end-date 21/11/2024 --anchors-json skills\chart-replay\examples\btc_2024_ihs_flag_anchors.json --theme dark_neon --preview-png output\preview_btc.png
 echo ============================================================
 pause
