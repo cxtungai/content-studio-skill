@@ -1095,7 +1095,9 @@ def _build_anchored_setup(
 
     swings = [_resolve_pt(pt) for pt in anchors.get("swings", [])]
     if not swings:
-        swings = sorted({(p1_i, p1_pr), (s_a_i, s_a_pr), (r_b_i, r_b_pr), (s_b_i, s_b_pr), (ei, entry)})
+        # OHLC does not identify the order of extremes within one bar.
+        defaults = {s_a_i: s_a_pr, s_b_i: s_b_pr, r_b_i: r_b_pr, p1_i: p1_pr, ei: entry}
+        swings = sorted(defaults.items())
     if len(swings) < 2 or any(a[0] >= b[0] for a, b in zip(swings, swings[1:])) or swings[-1][0] > max(ei, bi):
         raise ValueError("Các đỉnh đáy phải theo thứ tự và thuộc giai đoạn hình thành mô hình.")
 

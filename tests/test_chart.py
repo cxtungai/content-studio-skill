@@ -52,6 +52,14 @@ class ChartTests(unittest.TestCase):
         for (start, _), (idx, _) in zip(segments, swings[1:]):
             self.assertGreater(counts[round(start * 30)], idx)
 
+    def test_default_swings_keep_pole_high_on_shared_bar(self):
+        self.ks[1] = (self.ks[1][0], 9, 12, 8, 11, 100)
+        meta = self.build(sup_anchors=[["2024-01-02", "low"], ["2024-01-04", "low"]])
+        self.assertEqual(meta["flag_swings"][0], (1, 12))
+        self.assertEqual(meta["sup_line"][0], (1, 8))
+        with self.assertRaises(ValueError):
+            self.build(swings=[["2024-01-02", "high"], ["2024-01-02", "low"]])
+
     def test_invalid_anchors(self):
         for bad in ({"res_anchors": []}, {"pole_start": ["2023-12-31", "low"]},
                     {"pole_top": ["2024-01-02", 500]}, {"sup_anchors": self.anchors["sup_anchors"][::-1]},
