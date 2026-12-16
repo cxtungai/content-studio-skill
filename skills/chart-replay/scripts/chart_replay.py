@@ -17,6 +17,7 @@ import sys
 import tempfile
 import urllib.request
 import wave
+from bisect import bisect_right
 from pathlib import Path
 from typing import Any
 
@@ -445,6 +446,18 @@ def _replay_timeline(meta, size, fps):
         idx = meta[key]
         times[key] = None if idx is None else next(f / fps for f, n in enumerate(counts) if n > idx)
     return counts, times
+
+
+def _swing_timeline(swings, counts, fps, start, duration):
+    initial = sum(i < counts[0] for i, _ in swings)
+    step = duration / max(1, initial - 1)
+    segments = []
+    for n, (idx, _) in enumerate(swings[1:]):
+        if n + 1 < initial:
+            segments.append((start + n * step, step))
+        else:
+            segments.append((bisect_right(counts, idx) / fps, 0.35))
+    return segments
 
 
 def _render_tradingview_snapshots(
@@ -1232,10 +1245,8 @@ HOT_MUSIC_PRESETS: dict[str, tuple[str, str]] = {
 
 def _mix_point_sfx(
     wav_path: Path,
-    swing_count: int,
+    swing_times: list[tuple[float, float]],
     pole_end: float = 2.8,
-    swings_start: float = 2.8,
-    swings_dur: float = 4.6,
     channel_t: float = 7.4,
     neckline_t: float = 8.4,
     entry_t: float = 11.0,
@@ -1322,9 +1333,8 @@ def _mix_point_sfx(
 
     if pole_end > 0:
         _add(pole_end, _pop(660.0), gain=0.56)
-    total_s = swing_count - 1
-    for si in range(total_s):
-        t_pt = swings_start + ((si + 1) / total_s) * swings_dur
+    for si, (start, duration) in enumerate(swing_times):
+        t_pt = start + duration
         freq = 587.33 * (2.0 ** (si / 12.0))
         _add(t_pt, _pop(freq, dur=0.16), gain=0.60)
     _add(channel_t, _whoosh(0.45, up=True), gain=0.40)
@@ -1664,7 +1674,7 @@ def render_chart_replay(
         snaps, coords = _render_tradingview_snapshots(window, meta, theme, Path(td), cw=CW, ch=CH, counts=counts)
 
     pole_p0, pole_p1 = coords["pole_start"], coords["pole_top"]
-    swings_xy = [xy for xy, (i, _) in zip(coords["flag_swings"], meta["flag_swings"]) if i < counts[0]]
+    swings_xy = coords["flag_swings"]
     event_labels_xy = coords.get("event_labels", [])
     res_p0, res_p1 = coords["res_line"]
     sup_p0, sup_p1 = coords["sup_line"]
@@ -1688,13 +1698,12 @@ def render_chart_replay(
     draw_pole = bool(meta.get("draw_pole", True))
     swings_start = 2.8 if draw_pole else 0.6
     swings_dur = 4.6 if draw_pole else 6.8
+    swing_times = _swing_timeline(meta["flag_swings"], counts, fps, swings_start, swings_dur)
     if enable_sfx:
         _mix_point_sfx(
             wav_path,
-            swing_count=len(swings_xy),
+            swing_times=swing_times,
             pole_end=2.8 if draw_pole else -1.0,
-            swings_start=swings_start,
-            swings_dur=swings_dur,
             channel_t=7.4,
             neckline_t=times["neckline_breakout_idx"],
             entry_t=times["entry_idx"],
@@ -1741,10 +1750,7 @@ def render_chart_replay(
 
         # Phase 2: Zig-zag swings (per-segment smoothstep easing for slow, readable connections!)
         if len(swings_xy) >= 2 and t >= swings_start:
-            total_s = max(1, len(swings_xy) - 1)
-            seg_dur = swings_dur / total_s
-            for si in range(total_s):
-                seg_t0 = swings_start + si * seg_dur
+            for si, (seg_t0, seg_dur) in enumerate(swing_times):
                 if t >= seg_t0:
                     raw_p = min(1.0, (t - seg_t0) / seg_dur)
                     seg_p = _ease_in_out(raw_p)

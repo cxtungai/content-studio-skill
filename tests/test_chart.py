@@ -42,6 +42,16 @@ class ChartTests(unittest.TestCase):
                     self.assertLessEqual(counts[frame - 1], meta[key])
                     self.assertGreater(counts[frame], meta[key])
 
+    def test_swings_after_first_frame(self):
+        window, meta = chart._build_simulated_wyckoff_accumulation()
+        counts, _ = chart._replay_timeline(meta, len(window), 30)
+        swings = meta["flag_swings"]
+        segments = chart._swing_timeline(swings, counts, 30, 0.6, 6.8)
+        self.assertEqual(len(segments), len(swings) - 1)
+        self.assertGreater(segments[-1][0], 21)
+        for (start, _), (idx, _) in zip(segments, swings[1:]):
+            self.assertGreater(counts[round(start * 30)], idx)
+
     def test_invalid_anchors(self):
         for bad in ({"res_anchors": []}, {"pole_start": ["2023-12-31", "low"]},
                     {"pole_top": ["2024-01-02", 500]}, {"sup_anchors": self.anchors["sup_anchors"][::-1]},
