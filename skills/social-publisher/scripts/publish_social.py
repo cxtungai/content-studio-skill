@@ -39,20 +39,26 @@ def main() -> int:
     posts_data: dict[str, str] = {}
     if args.from_json:
         posts_data = json.loads(Path(args.from_json).expanduser().resolve().read_text(encoding="utf-8"))
+        if posts_data.get("preview_only"):
+            parser.error("Bản xem thử không được phép đăng.")
 
     default_platforms = "tiktok,youtube,instagram,facebook" if args.type == "video" else "facebook,x,threads,linkedin"
+    if args.type != "video" and posts_data:
+        default_platforms = ",".join(k for k in default_platforms.split(",") if posts_data.get(k))
     platforms = [p.strip().lower() for p in (args.platforms or default_platforms).split(",") if p.strip()]
+    if not platforms:
+        parser.error("Thiếu nền tảng phù hợp.")
 
     if args.type == "video":
         title = args.title or posts_data.get("short_video_title") or posts_data.get("facebook") or ""
     else:
-        title = args.title or posts_data.get("facebook") or posts_data.get("short_video_title") or ""
+        title = args.title or posts_data.get(platforms[0]) or ""
     caption = args.caption or posts_data.get("short_video_caption") or ""
 
-    if args.type == "video" and not args.video:
+    if args.type == "video" and not Path(args.video).expanduser().is_file():
         print("ERROR: --type video cần truyền --video <file.mp4>.", file=sys.stderr)
         return 1
-    if args.type == "photo" and not args.photos:
+    if args.type == "photo" and (not args.photos or not all(Path(p).expanduser().is_file() for p in args.photos)):
         print("ERROR: --type photo cần truyền ít nhất 1 ảnh qua --photos <img1.png>.", file=sys.stderr)
         return 1
     if not title:
@@ -92,9 +98,6 @@ def main() -> int:
 
     if args.type == "video":
         video_path = Path(args.video).expanduser().resolve()
-        if not video_path.exists():
-            print(f"ERROR: Không tìm thấy file video: {video_path}", file=sys.stderr)
-            return 1
         if caption:
             data.append(("description", caption))
         with video_path.open("rb") as f:

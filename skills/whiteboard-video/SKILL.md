@@ -19,9 +19,11 @@ Skill chuyên dựng **video vẽ tay thuyết minh** (Whiteboard Hand-Draw) cho
 ```bash
 python3 skills/whiteboard-video/scripts/generate_script_grok.py \
   --knowledge /tmp/cs_knowledge.json \
-  --aspect 9:16 \
+  --format short --block K02 \
   --out /tmp/cs_script.json
 ```
+
+Đọc lại đúng một bài đã duyệt bằng `read_secondbrain.py --query <slug>` trước khi tạo. Video ngang dùng `--format long` và bỏ `--block`. Không đăng kịch bản `preview_only` hoặc video từ kịch bản đó.
 
 ## Bước 2: Dựng video vẽ tay hoàn chỉnh
 

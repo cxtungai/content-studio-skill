@@ -17,14 +17,14 @@ Skill độc lập chỉ dùng **khi người dùng sẵn sàng đăng bài / g�
 # Xem trước (DRY_RUN — an toàn, không đăng thật):
 python3 skills/social-publisher/scripts/publish_social.py \
   --type video \
-  --file ./output/btc_ihs_flag_9x16.mp4 \
+  --video ./output/btc_ihs_flag_9x16.mp4 \
   --title "BTC/USDT • Vai Đầu Vai Ngược + Cờ Tăng" \
   --platforms tiktok,youtube,instagram
 
 # Đăng thật (chỉ chạy sau khi người dùng duyệt rõ):
 python3 skills/social-publisher/scripts/publish_social.py \
   --type video \
-  --file ./output/btc_ihs_flag_9x16.mp4 \
+  --video ./output/btc_ihs_flag_9x16.mp4 \
   --title "BTC/USDT • Vai Đầu Vai Ngược + Cờ Tăng" \
   --platforms tiktok,youtube,instagram \
   --confirm
