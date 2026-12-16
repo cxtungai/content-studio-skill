@@ -6,7 +6,9 @@
   "sup_anchors": [["2024-05-01", "low"], ["2024-09-06", "low"]],
   "neckline": [["2024-07-29", "high"], ["2024-08-25", "high"]],
   "neckline_extend": true,
-  "breakout_date": "2024-10-14",
+  "neckline_breakout_date": "2024-09-18",
+  "entry_date": "2024-10-14",
+  "breakout_date": "2024-10-18",
   "entry_price": 66084,
   "stop_price": 58500,
   "target_price": 97500,
@@ -25,20 +27,21 @@
     ["2024-07-05", "low", "L.SHOULDER", "below"],
     ["2024-08-05", "low", "HEAD", "below"],
     ["2024-09-06", "low", "R.SHOULDER", "below"],
-    ["2024-10-10", "low", "RETEST", "below"]
+    ["2024-09-18", "close", "NECK BREAK", "above"],
+    ["2024-10-10", "low", "PULLBACK", "below"]
   ],
   "card_sections": [
     [
       "1. Cờ Tăng (Bullish Flag • Tiếp diễn xu hướng)",
-      "Sau cán cờ tăng mạnh +86.5%, giá nén trong kênh song song dốc xuống với khối lượng giảm dần — phe bán suy yếu, chờ bứt phá tiếp diễn."
+      "Sau nhịp tăng từ 25/01 đến 14/03, giá dao động giữa hai biên dốc xuống. Nến đóng trên biên trên mới xác nhận phá cờ."
     ],
     [
       "2. Vai Đầu Vai Ngược (Inverse H&S • Đảo chiều pha chỉnh)",
-      "Tạo 3 đáy Vai Trái (05/07) → Đầu (05/08) → Vai Phải (06/09) ngay trong lòng lá cờ; phá đường cổ Neckline (29/07–25/08) rồi Retest thành công."
+      "Vai trái 05/07, đầu 05/08 và vai phải 06/09 nằm trong lá cờ. Ngày 18/09, giá đóng trên đường cổ nối hai đỉnh 29/07 và 25/08."
     ],
     [
-      "3. Hợp lưu 2 mô hình (Confluence Breakout)",
-      "Khi giá vừa phá Neckline vừa vượt cạnh trên Cờ Tăng tại $66,084 → xung lực tăng nhân đôi, hướng thẳng mục tiêu $97,500 (R:R 4.1:1)."
+      "3. Hai tín hiệu ở hai thời điểm",
+      "Điểm vào minh họa 14/10 ở $66.084 nằm trước khi phá cờ. Đến 18/10, giá mới đóng trên biên cờ ở $68.428. Mục tiêu giả định: $97.500."
     ]
   ]
 }

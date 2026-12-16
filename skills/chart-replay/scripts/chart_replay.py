@@ -17,6 +17,7 @@ import sys
 import tempfile
 import urllib.request
 import wave
+from bisect import bisect_right
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +69,7 @@ def _ease_out_back(t: float) -> float:
 
 
 _TF_LADDER = ["1d", "4h", "1h", "15m", "5m"]
+_INTERVAL_SECONDS = {"1d": 86400, "4h": 14400, "1h": 3600, "15m": 900, "5m": 300}
 _YF_RANGES = {"1d": "2y", "1h": "60d", "15m": "60d", "5m": "30d"}
 
 
@@ -89,6 +91,10 @@ def _fetch_real_ohlcv(
 ) -> tuple[list[tuple[int, float, float, float, float, float]], str, str]:
     """Fetch real OHLCV candles from Binance (crypto) or Yahoo Finance (XAUUSD / stocks)."""
     sym = symbol.upper().replace("/", "")
+    if bool(start_date) != bool(end_date):
+        raise ValueError("Cần cả ngày bắt đầu và kết thúc.")
+    if start_date and _parse_date_ts(start_date) > _parse_date_ts(end_date):
+        raise ValueError("Khoảng ngày bị đảo ngược.")
     if sym in ("XAUUSD", "GOLD", "GC=F"):
         yf_sym = "GC=F"
         if interval not in _YF_RANGES:
@@ -108,14 +114,9 @@ def _fetch_real_ohlcv(
             for k in range(len(ts))
             if q["open"][k] is not None and q["close"][k] is not None and q["high"][k] is not None and q["low"][k] is not None
         ]
-        # Ensure strictly ascending unique timestamps for TradingView Lightweight Charts
-        dedup: list[tuple[int, float, float, float, float, float]] = []
-        seen: set[int] = set()
-        for row in ks:
-            if row[0] not in seen:
-                seen.add(row[0])
-                dedup.append(row)
-        return dedup, "XAU/USD", "COMEX / TRADINGVIEW"
+        if len(ks) != len(ts) or any(a[0] >= b[0] for a, b in zip(ks, ks[1:])):
+            raise ValueError("Dữ liệu Yahoo thiếu OHLC, trùng nến hoặc sai thứ tự.")
+        return ks, "GC=F (Gold futures)", "COMEX / YAHOO FINANCE"
 
     if start_date and end_date:
         t1_ms = _parse_date_ts(start_date) * 1000
@@ -125,9 +126,60 @@ def _fetch_real_ohlcv(
         url = f"https://data-api.binance.vision/api/v3/klines?symbol={sym}&interval={interval}&limit=1000"
     req = urllib.request.Request(url, headers={"User-Agent": "content-studio-skill/3.2"})
     raw = json.loads(urllib.request.urlopen(req, timeout=15).read().decode())
+    if start_date and (not raw or raw[0][0] > t1_ms or raw[-1][6] < t2_ms):
+        raise ValueError("Binance không trả đủ khoảng yêu cầu. Giới hạn 1.000 nến; rút ngắn khoảng hoặc tăng khung.")
+    if any(a[6] + 1 != b[0] for a, b in zip(raw, raw[1:])):
+        raise ValueError("Thiếu nến trong chuỗi Binance.")
+    if raw and raw[-1][6] >= datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000:
+        raw.pop()
     ks = [(int(r[0]) // 1000, float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[5])) for r in raw]
     disp = f"{sym[:-4]}/{sym[-4:]}" if sym.endswith("USDT") else sym
-    return ks, disp, "BINANCE / TRADINGVIEW"
+    return ks, disp, "BINANCE"
+
+
+def _line_price(line, i):
+    (a, x), (b, y) = line
+    if a >= b:
+        raise ValueError("Hai điểm neo phải khác nhau và theo thứ tự thời gian.")
+    return x + (y - x) * (i - a) / (b - a)
+
+
+def _crosses(ks, line, i):
+    return i > 0 and ks[i - 1][4] <= _line_price(line, i - 1) and ks[i][4] > _line_price(line, i)
+
+
+def _verify_events(ks, meta):
+    bi = meta["breakout_idx"]
+    ei = meta.get("entry_idx", bi)
+    simulated = meta.get("simulated", False)
+    entry, stop, target = (meta[k + "_price"] for k in ("entry", "stop", "target"))
+    if not (0 < stop < entry < target < math.inf):
+        raise ValueError("Cần 0 < stop < entry < target.")
+    if not (0 < bi < len(ks) and 0 < ei < len(ks)):
+        raise ValueError("Mốc phá vỡ hoặc vào lệnh ngoài dữ liệu.")
+    if not ks[ei][3] <= entry <= ks[ei][2]:
+        raise ValueError("Giá vào lệnh ngoài biên nến entry.")
+    if not _crosses(ks, meta["res_line"], bi):
+        raise ValueError("Nến breakout không đóng vượt kháng cự từ bên dưới.")
+    if not simulated:
+        for i in range(meta["pole_top"][0], bi):
+            lower, upper = _line_price(meta["sup_line"], i), _line_price(meta["res_line"], i)
+            if lower >= upper or not all(lower <= p <= upper for p in (ks[i][1], ks[i][4])):
+                raise ValueError(f"Biên cờ sai hoặc cắt thân nến tại chỉ số {i}.")
+    # Entry is confirmed at candle close. If both levels hit on the same
+    # subsequent bar OHLC cannot establish which came first: do not claim a win.
+    hit = stopped = None
+    for i in range(ei + 1, len(ks)):
+        if ks[i][3] <= stop:
+            stopped = i
+            break
+        if ks[i][2] >= target:
+            hit = i
+            break
+    meta.update(simulated=simulated, flag_breakout_idx=None if simulated else bi,
+                entry_idx=ei, target_hit_idx=hit, stop_hit_idx=stopped)
+    meta.setdefault("neckline_breakout_idx", None)
+    return ks, meta
 
 
 def _fit_exact_channel(
@@ -179,7 +231,7 @@ def _fit_exact_channel(
                 continue
             # Strictly tangent: NO candle high inside flag pokes noticeably above resistance
             viol = max(highs[k] - (highs[a] + slope * (k - a)) for k in range(n))
-            if viol > tol_viol:
+            if viol > tol_viol or any(max(bar[1], bar[4]) > highs[a] + slope * (k - a) for k, bar in enumerate(seg)):
                 continue
             touches = [p for p in piv_hi if abs(highs[p] - (highs[a] + slope * (p - a))) <= tol_touch]
             if len(touches) < 2:
@@ -208,7 +260,7 @@ def _fit_exact_channel(
                 continue
             # Strictly tangent: NO candle low inside flag pokes noticeably below support
             viol = max((lows[c] + slope * (k - c)) - lows[k] for k in range(1, n))
-            if viol > tol_viol:
+            if viol > tol_viol or any(min(bar[1], bar[4]) < lows[c] + slope * (k - c) for k, bar in enumerate(seg)):
                 continue
             # Support must stay cleanly below Resistance across entire channel
             gap_start = (ry0 + r_slope * (0 - ra)) - (lows[c] + slope * (0 - c))
@@ -284,7 +336,7 @@ def _find_best_flag_setup(
     best = None
     for i in range(20, len(ks) - 50):
         for pole_len in range(10, 25):
-            p0_low = min(k[3] for k in ks[i : i + 3])
+            p0_low = ks[i][3]
             top_idx = i + pole_len
             p1_high = ks[top_idx][2]
             pole_h = p1_high - p0_low
@@ -311,41 +363,34 @@ def _find_best_flag_setup(
                 if ks[brk_idx][4] <= entry * 1.0005:
                     continue
                 # Previous candle must still be below/at resistance line
-                if ks[brk_idx - 1][4] > entry * 1.002:
+                if not _crosses(ks, (ch["res_start"], ch["res_end"]), brk_idx) or ks[brk_idx][3] > entry:
                     continue
+                entry = ks[brk_idx][4]
                 stop = f_low - pole_h * 0.06
                 target = entry + pole_h * 0.78
                 if target <= entry or entry <= stop:
                     continue
-                hit_idx, stopped = None, False
-                for j in range(brk_idx, min(len(ks), brk_idx + 38)):
-                    if ks[j][3] <= stop:
-                        stopped = True
-                        break
-                    if ks[j][2] >= target:
-                        hit_idx = j
-                        break
-                if not stopped and hit_idx and (hit_idx - brk_idx) >= 8:
-                    total_bars = (hit_idx + 8) - max(0, i - 20)
+                end = min(len(ks), brk_idx + 46)
+                if end - brk_idx >= 9:
+                    total_bars = end - max(0, i - 20)
                     if total_bars < min_window_bars:
                         continue
                     density_bonus = min(18.0, (pole_len + flag_len) * 0.30)
                     touch_bonus = ch["touch_score"] * 12.0
                     score = (pole_h / p0_low) * 100 - abs(retrace - 0.35) * 30 + density_bonus + touch_bonus
                     if best is None or score > best[0]:
-                        best = (score, i, top_idx, brk_idx, hit_idx, p0_low, p1_high, entry, stop, target, ch)
+                        best = (score, i, top_idx, brk_idx, end, p0_low, p1_high, entry, stop, target, ch)
 
     if not best:
         raise RuntimeError(
             f"Không tìm thấy mẫu hình Bullish Flag có đường trendline chạm đúng đỉnh/đáy (>={min_window_bars} nến) trên {disp_symbol} khung {interval}."
         )
 
-    _, i, top_idx, brk_idx, hit_idx, p0_low, p1_high, entry, stop, target, ch = best
+    _, i, top_idx, brk_idx, w_end, p0_low, p1_high, entry, stop, target, ch = best
     w_start = max(0, i - 20)
-    w_end = min(len(ks), hit_idx + 8)
     window = ks[w_start:w_end]
 
-    pi, ti, bi, hi = i - w_start, top_idx - w_start, brk_idx - w_start, hit_idx - w_start
+    pi, ti, bi = i - w_start, top_idx - w_start, brk_idx - w_start
     swings = [(idx_s - w_start, pr) for idx_s, pr in ch["swings"]]
     res_p0 = (ch["res_start"][0] - w_start, ch["res_start"][1])
     res_p1 = (ch["res_end"][0] - w_start, ch["res_end"][1])
@@ -372,11 +417,47 @@ def _find_best_flag_setup(
         "entry_price": entry,
         "stop_price": stop,
         "target_price": target,
-        "target_hit_idx": hi,
         "rr_ratio": rr,
         "pole_pct": (p1_high - p0_low) / p0_low * 100.0,
     }
-    return window, meta
+    return _verify_events(window, meta)
+
+
+def _replay_timeline(meta, size, fps):
+    if fps <= 0:
+        raise ValueError("FPS phải dương.")
+    breakout, entry = meta["breakout_idx"], meta["entry_idx"]
+    neck = meta["neckline_breakout_idx"]
+    first = min(entry, breakout)
+    counts = []
+    for f in range(30 * fps):
+        t = f / fps
+        if neck is not None and t < 9.9:
+            count = neck
+        elif neck is not None and t < 11:
+            count = min(first, neck + 1 + int((first - neck) * (t - 9.9) / 1.1))
+        elif t < 21:
+            count = first + int(entry < breakout)
+        else:
+            count = breakout + 1 + int(_ease_in_out((t - 21) / 4.9) * (size - breakout - 1))
+        counts.append(count)
+    times = {}
+    for key in ("neckline_breakout_idx", "entry_idx", "breakout_idx", "target_hit_idx", "stop_hit_idx"):
+        idx = meta[key]
+        times[key] = None if idx is None else next(f / fps for f, n in enumerate(counts) if n > idx)
+    return counts, times
+
+
+def _swing_timeline(swings, counts, fps, start, duration):
+    initial = sum(i < counts[0] for i, _ in swings)
+    step = duration / max(1, initial - 1)
+    segments = []
+    for n, (idx, _) in enumerate(swings[1:]):
+        if n + 1 < initial:
+            segments.append((start + n * step, step))
+        else:
+            segments.append((bisect_right(counts, idx) / fps, 0.35))
+    return segments
 
 
 def _render_tradingview_snapshots(
@@ -386,14 +467,12 @@ def _render_tradingview_snapshots(
     tmp_dir: Path,
     cw: int = 1960,
     ch: int = 1380,
-    preview_only: bool = False,
+    counts: list[int] | None = None,
 ) -> tuple[dict[int, np.ndarray], dict[str, Any]]:
     """Render genuine TradingView Lightweight Charts PNG snapshots + extract exact pixel coords."""
     from playwright.sync_api import sync_playwright
 
     chrome_bin = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
-    if not chrome_bin and Path("/home/ubuntu/.local/bin/google-chrome").exists():
-        chrome_bin = "/home/ubuntu/.local/bin/google-chrome"
     is_light = theme == "tradingview_light"
 
     # Build full data arrays for Lightweight Charts
@@ -560,14 +639,14 @@ def _render_tradingview_snapshots(
                 tuple(page.evaluate(f"window.getCoord({meta['neckline'][0][0]}, {meta['neckline'][0][1]})")),
                 tuple(page.evaluate(f"window.getCoord({meta['neckline'][1][0]}, {meta['neckline'][1][1]})")),
             )
-        coords["entry_xy"] = tuple(page.evaluate(f"window.getCoord({meta['breakout_idx'] - 0.5}, {meta['entry_price']})"))
-        coords["stop_xy"] = tuple(page.evaluate(f"window.getCoord({meta['breakout_idx'] - 0.5}, {meta['stop_price']})"))
-        coords["target_xy"] = tuple(page.evaluate(f"window.getCoord({meta['target_hit_idx']}, {meta['target_price']})"))
+        coords["entry_xy"] = tuple(page.evaluate(f"window.getCoord({meta['entry_idx']}, {meta['entry_price']})"))
+        coords["stop_xy"] = tuple(page.evaluate(f"window.getCoord({meta['entry_idx']}, {meta['stop_price']})"))
+        target_x = meta["target_hit_idx"] if meta["target_hit_idx"] is not None else len(window) - 1
+        coords["target_xy"] = tuple(page.evaluate(f"window.getCoord({target_x}, {meta['target_price']})"))
+        coords["closes"] = page.evaluate("ALL_CANDLES.map((c, i) => window.getCoord(i, c.close))")
 
         # Capture crisp TradingView screenshots for pre-breakout + each Bar Replay candle
-        bi = meta["breakout_idx"]
-        counts = [bi] if preview_only else list(range(bi, len(window) + 1))
-        for count in counts:
+        for count in sorted(set(counts or [len(window)])):
             page.evaluate(f"window.setReplayCount({count})")
             page.wait_for_timeout(45)
             png_bytes = page.screenshot(type="png")
@@ -631,6 +710,7 @@ def _draw_knowledge_card(
     bullets: list[str],
     sections: list[tuple[str, str]] | None = None,
     dual_ihs_flag: bool = False,
+    simulated: bool = False,
 ) -> Image.Image:
     im = Image.new("RGBA", (card_w, card_h), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
@@ -687,7 +767,18 @@ def _draw_knowledge_card(
     bx0, by0, bx1, by1 = 36, y + 6, card_w - 44, card_h - 76
     d.rounded_rectangle((bx0, by0, bx1, by1), radius=20, fill=(248, 250, 252, 255), outline=(203, 213, 225, 255), width=2)
 
-    if dual_ihs_flag and (by1 - by0) >= 170:
+    if simulated:
+        pts = [(bx0 + int(x * (bx1 - bx0)), by0 + int(y * (by1 - by0)))
+               for x, y in [(0.06, .2), (.18, .78), (.30, .38), (.43, .75), (.53, .45),
+                            (.64, .87), (.76, .26), (.83, .39), (.94, .1)]]
+        for level in (.38, .78):
+            yy = by0 + int(level * (by1 - by0))
+            d.line((bx0 + 55, yy, bx1 - 55, yy), fill="#94a3b8", width=2)
+        d.line(pts, fill="#2563eb", width=5)
+        for idx, label in [(1, "SC"), (2, "AR"), (3, "ST"), (5, "Spring"), (6, "SOS"), (7, "LPS")]:
+            x, yy = pts[idx]
+            d.text((x - 16, yy - 25), label, fill="#0f172a", font=_font(18))
+    elif dual_ihs_flag and (by1 - by0) >= 170:
         w_box, h_box = bx1 - bx0, by1 - by0
         # 1) Subtle Bullish Flag channel (secondary context)
         p0 = (bx0 + int(w_box * 0.05), by1 - int(h_box * 0.14))
@@ -746,7 +837,7 @@ def _draw_knowledge_card(
     px = int(pts[si][0] + (pts[si + 1][0] - pts[si][0]) * sf)
     py = int(pts[si][1] + (pts[si + 1][1] - pts[si][1]) * sf)
     d.ellipse((px - 9, py - 9, px + 9, py + 9), fill=(236, 72, 153, 230), outline=(255, 255, 255, 255), width=2)
-    d.text((40, card_h - 56), "@TungDiLac • Kiến thức Trading & Tài chính", fill=(37, 99, 235, 255), font=_font(22, True))
+    d.text((40, card_h - 56), "@TungDiLac • Minh họa, không phải khuyến nghị đầu tư.", fill=(37, 99, 235, 255), font=_font(22, True))
     return im
 
 
@@ -885,24 +976,23 @@ def _find_window_flag_setup(
         if ch is None:
             continue
         entry = ch["entry"]
-        if ks[brk_idx][4] <= entry:
+        if not _crosses(ks, (ch["res_start"], ch["res_end"]), brk_idx) or ks[brk_idx][3] > entry:
             continue
+        entry = ks[brk_idx][4]
         f_low = min(b[3] for b in ks[ti + 1 : brk_idx])
         stop = max(f_low, min(b[3] for b in ks[max(ti + 1, brk_idx - 25) : brk_idx]) - pole_h * 0.03)
-        post_max = max(b[2] for b in ks[brk_idx:])
-        target = min(post_max * 0.985, entry + pole_h * 0.85)
-        if target <= entry * 1.05:
+        target = entry + pole_h * 0.85
+        if stop >= entry or target <= entry * 1.05:
             continue
-        hit_idx = next((j for j in range(brk_idx, n) if ks[j][2] >= target), n - 1)
         score = ch["touch_score"] * 25.0 + (brk_idx - ti) * 0.4 + (target - entry) / max(1e-6, entry - stop) * 15.0
         if best is None or score > best[0]:
-            best = (score, brk_idx, hit_idx, entry, stop, target, ch)
+            best = (score, brk_idx, entry, stop, target, ch)
 
     if best is None:
         # Fallback to standard scanner on the fetched window
         return _find_best_flag_setup(ks, disp_symbol, exchange, interval, min_window_bars=min(65, n))
 
-    _, bi, hi, entry, stop, target, ch = best
+    _, bi, entry, stop, target, ch = best
     rr = (target - entry) / max(1e-6, entry - stop)
     dt_start = datetime.datetime.fromtimestamp(ks[0][0], datetime.timezone.utc).strftime("%d/%m/%Y")
     dt_end = datetime.datetime.fromtimestamp(ks[-1][0], datetime.timezone.utc).strftime("%d/%m/%Y")
@@ -922,12 +1012,11 @@ def _find_window_flag_setup(
         "entry_price": entry,
         "stop_price": stop,
         "target_price": target,
-        "target_hit_idx": hi,
         "rr_ratio": rr,
         "pole_pct": (p1_high - p0_low) / p0_low * 100.0,
         "candle_count": n,
     }
-    return ks, meta
+    return _verify_events(ks, meta)
 
 
 def _build_anchored_setup(
@@ -938,25 +1027,45 @@ def _build_anchored_setup(
     anchors: dict[str, Any],
 ) -> tuple[list[tuple[int, float, float, float, float, float]], dict[str, Any]]:
     """Build exact chart setup from user-provided trendline anchor dates/prices (matching a reference screenshot)."""
-    times = [c[0] for c in ks]
+    if not ks or not isinstance(anchors, dict) or not all(
+        anchors.get(k) for k in ("pole_start", "pole_top", "res_anchors", "sup_anchors", "breakout_date")
+    ):
+        raise ValueError("Thiếu dữ liệu nến hoặc mốc neo bắt buộc.")
+    for key in ("res_anchors", "sup_anchors", "neckline"):
+        if key in anchors and (not isinstance(anchors[key], list) or len(anchors[key]) != 2):
+            raise ValueError(f"{key} cần đúng hai điểm.")
+    times = {c[0]: i for i, c in enumerate(ks)}
+    if len(times) != len(ks) or list(times) != sorted(times):
+        raise ValueError("Nến bị trùng hoặc sai thứ tự.")
+    if exchange == "BINANCE" and interval in _INTERVAL_SECONDS:
+        if any(b[0] - a[0] != _INTERVAL_SECONDS[interval] for a, b in zip(ks, ks[1:])):
+            raise ValueError("Thiếu nến trong chuỗi Binance.")
 
     def _idx_for(date_str: str) -> int:
-        ts = _parse_date_ts(date_str)
-        return min(range(len(times)), key=lambda k: abs(times[k] - ts))
+        if "T" in date_str:
+            ts = int(datetime.datetime.strptime(date_str, "%Y-%m-%dT%H:%MZ").replace(tzinfo=datetime.timezone.utc).timestamp())
+            if ts in times:
+                return times[ts]
+        elif interval == "1d":
+            day = _parse_date_ts(date_str)
+            found = [i for ts, i in times.items() if day <= ts < day + 86400]
+            if len(found) == 1:
+                return found[0]
+        raise ValueError(f"Không có đúng một nến cho {date_str}; dùng YYYY-MM-DDTHH:MMZ cho nến trong ngày.")
 
     def _resolve_pt(pt: list[Any]) -> tuple[int, float]:
+        if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+            raise ValueError("Điểm neo cần [ngày, giá hoặc trường OHLC].")
         idx = _idx_for(str(pt[0]))
         val = pt[1]
-        if isinstance(val, (int, float)):
-            return (idx, float(val))
-        mode = str(val).lower()
-        if mode == "high":
-            return (idx, ks[idx][2])
-        if mode == "low":
-            return (idx, ks[idx][3])
-        if mode == "open":
-            return (idx, ks[idx][1])
-        return (idx, ks[idx][4])
+        if type(val) in (int, float):
+            price = min(ks[idx][1:5], key=lambda p: abs(p - val))
+            if math.isclose(price, val, rel_tol=0.0001):
+                return idx, price
+        fields = {"open": 1, "high": 2, "low": 3, "close": 4}
+        if str(val).lower() in fields:
+            return idx, ks[idx][fields[str(val).lower()]]
+        raise ValueError(f"Điểm {pt} không khớp OHLC trong sai số 0,01%.")
 
     p0_i, p0_pr = _resolve_pt(anchors["pole_start"])
     p1_i, p1_pr = _resolve_pt(anchors["pole_top"])
@@ -965,42 +1074,66 @@ def _build_anchored_setup(
     s_a_i, s_a_pr = _resolve_pt(anchors["sup_anchors"][0])
     s_b_i, s_b_pr = _resolve_pt(anchors["sup_anchors"][1])
     bi = _idx_for(str(anchors["breakout_date"]))
+    ei = _idx_for(str(anchors.get("entry_date", anchors["breakout_date"])))
+    if not (p0_i < p1_i <= r_a_i < r_b_i < bi and p1_i <= s_a_i < s_b_i < bi and p0_pr < p1_pr):
+        raise ValueError("Thứ tự cán cờ, biên cờ hoặc breakout không hợp lệ.")
+    if not max(r_b_i, s_b_i) < ei:
+        raise ValueError("Entry phải sau khi hình thành kênh.")
 
-    r_slope = (r_b_pr - r_a_pr) / max(1, r_b_i - r_a_i)
-    s_slope = (s_b_pr - s_a_pr) / max(1, s_b_i - s_a_i)
+    r_slope = (r_b_pr - r_a_pr) / (r_b_i - r_a_i)
+    s_slope = (s_b_pr - s_a_pr) / (s_b_i - s_a_i)
     res_at = lambda x: r_a_pr + r_slope * (x - r_a_i)
     sup_at = lambda x: s_a_pr + s_slope * (x - s_a_i)
 
     res_line = ((p1_i, res_at(p1_i)), (bi, res_at(bi)))
     sup_line = ((p1_i, sup_at(p1_i)), (bi, sup_at(bi)))
-    entry = float(anchors["entry_price"]) if "entry_price" in anchors else res_at(bi)
+    entry = float(anchors.get("entry_price", ks[ei][4]))
+    if not math.isclose(entry, ks[ei][4], rel_tol=0.0001):
+        raise ValueError("Giá entry phải khớp giá đóng cửa nến entry (sai số 0,01%).")
     stop = float(anchors["stop_price"]) if "stop_price" in anchors else sup_at(bi)
     target = float(anchors["target_price"]) if "target_price" in anchors else entry + (p1_pr - p0_pr) * 0.85
-    hi = next((j for j in range(bi, len(ks)) if ks[j][2] >= target), len(ks) - 1)
 
     swings = [_resolve_pt(pt) for pt in anchors.get("swings", [])]
     if not swings:
-        swings = [(p1_i, p1_pr), (s_a_i, s_a_pr), (r_b_i, r_b_pr), (s_b_i, s_b_pr), (bi, entry)]
+        # OHLC does not identify the order of extremes within one bar.
+        defaults = {s_a_i: s_a_pr, s_b_i: s_b_pr, r_b_i: r_b_pr, p1_i: p1_pr, ei: entry}
+        swings = sorted(defaults.items())
+    if len(swings) < 2 or any(a[0] >= b[0] for a, b in zip(swings, swings[1:])) or swings[-1][0] > max(ei, bi):
+        raise ValueError("Các đỉnh đáy phải theo thứ tự và thuộc giai đoạn hình thành mô hình.")
 
     neckline = None
-    if anchors.get("neckline") and len(anchors["neckline"]) == 2:
+    ni = None
+    if anchors.get("neckline"):
         n0 = _resolve_pt(anchors["neckline"][0])
         n1 = _resolve_pt(anchors["neckline"][1])
-        if anchors.get("neckline_extend", True) and n1[0] != n0[0]:
+        if not p1_i <= n0[0] < n1[0] < bi:
+            raise ValueError("Sai thứ tự hai đỉnh đường cổ.")
+        ni = next((i for i in range(n1[0] + 1, bi) if _crosses(ks, (n0, n1), i)), None)
+        if ni is None or ni > ei or ("neckline_breakout_date" in anchors and _idx_for(anchors["neckline_breakout_date"]) != ni):
+            raise ValueError("Không xác nhận được phá đường cổ trước phá cờ và không muộn hơn entry.")
+        if any(max(ks[i][1], ks[i][4]) > _line_price((n0, n1), i) for i in range(n0[0], ni)):
+            raise ValueError("Đường cổ cắt thân nến trước thời điểm phá vỡ.")
+        if anchors.get("neckline_extend", True):
             n_slope = (n1[1] - n0[1]) / (n1[0] - n0[0])
-            ns_i = max(0, n0[0] - 10)
-            ne_i = min(len(ks) - 1, bi + 5)
+            ns_i = n0[0]
+            ne_i = ni
             neckline = (
                 (ns_i, n0[1] + n_slope * (ns_i - n0[0])),
                 (ne_i, n0[1] + n_slope * (ne_i - n0[0])),
             )
         else:
             neckline = (n0, n1)
+    elif "neckline_breakout_date" in anchors or ei < bi:
+        raise ValueError("Entry trước phá cờ cần xác nhận phá đường cổ.")
 
     event_labels = []
     for ev in anchors.get("event_labels", []):
-        ei, epr = _resolve_pt(ev[:2])
-        event_labels.append((ei, epr, str(ev[2]), str(ev[3]) if len(ev) > 3 else "below"))
+        if not isinstance(ev, list) or len(ev) not in (3, 4):
+            raise ValueError("Nhãn cần ngày, giá và tên.")
+        idx, epr = _resolve_pt(ev[:2])
+        if idx > max(ei, bi) or (event_labels and idx <= event_labels[-1][0]):
+            raise ValueError("Nhãn sự kiện sai thứ tự.")
+        event_labels.append((idx, epr, str(ev[2]), str(ev[3]) if len(ev) > 3 else "below"))
 
     card_sections = [
         (str(s[0]), str(s[1]))
@@ -1027,15 +1160,16 @@ def _build_anchored_setup(
         "card_sections": card_sections,
         "draw_pole": bool(anchors.get("draw_pole", False)),
         "breakout_idx": bi,
+        "neckline_breakout_idx": ni,
+        "entry_idx": ei,
         "entry_price": entry,
         "stop_price": stop,
         "target_price": target,
-        "target_hit_idx": hi,
         "rr_ratio": rr,
         "pole_pct": (p1_pr - p0_pr) / max(1e-6, p0_pr) * 100.0,
         "candle_count": len(ks),
     }
-    return ks, meta
+    return _verify_events(ks, meta)
 
 
 def _select_best_timeframe_setup(
@@ -1048,10 +1182,12 @@ def _select_best_timeframe_setup(
 ) -> tuple[list[tuple[int, float, float, float, float, float]], dict[str, Any]]:
     """Try the requested timeframe first; if too few candles form a clean pattern, step down (1d -> 4h -> 1h -> 15m -> 5m)."""
     req = interval.lower().strip()
+    if bool(start_date) != bool(end_date) or (anchors is not None and not start_date):
+        raise ValueError("Điểm neo yêu cầu cả --start-date và --end-date.")
     if start_date and end_date:
         tf = "1d" if req == "auto" else req
         ks, disp_sym, exchange = _fetch_real_ohlcv(symbol=symbol, interval=tf, start_date=start_date, end_date=end_date)
-        if anchors:
+        if anchors is not None:
             return _build_anchored_setup(ks, disp_sym, exchange, tf, anchors)
         return _find_window_flag_setup(ks, disp_sym, exchange, tf)
 
@@ -1111,10 +1247,8 @@ HOT_MUSIC_PRESETS: dict[str, tuple[str, str]] = {
 
 def _mix_point_sfx(
     wav_path: Path,
-    swing_count: int,
+    swing_times: list[tuple[float, float]],
     pole_end: float = 2.8,
-    swings_start: float = 2.8,
-    swings_dur: float = 4.6,
     channel_t: float = 7.4,
     neckline_t: float = 8.4,
     entry_t: float = 11.0,
@@ -1122,7 +1256,7 @@ def _mix_point_sfx(
     card_in_t: float = 15.2,
     card_out_t: float = 20.2,
     drop_time: float = 21.0,
-    target_time: float = 25.8,
+    target_time: float | None = None,
     has_neckline: bool = False,
 ) -> None:
     """Mix crisp point-synced SFX (pivot pops, whoosh, Entry lock-in, Breakout boom, Target victory chime)."""
@@ -1201,9 +1335,8 @@ def _mix_point_sfx(
 
     if pole_end > 0:
         _add(pole_end, _pop(660.0), gain=0.56)
-    total_s = max(1, swing_count - 1)
-    for si in range(total_s):
-        t_pt = swings_start + ((si + 1) / total_s) * swings_dur
+    for si, (start, duration) in enumerate(swing_times):
+        t_pt = start + duration
         freq = 587.33 * (2.0 ** (si / 12.0))
         _add(t_pt, _pop(freq, dur=0.16), gain=0.60)
     _add(channel_t, _whoosh(0.45, up=True), gain=0.40)
@@ -1214,7 +1347,8 @@ def _mix_point_sfx(
     _add(card_in_t, _whoosh(0.34, up=True), gain=0.35)
     _add(card_out_t, _whoosh(0.30, up=False), gain=0.32)
     _add(drop_time, _breakout_boom(), gain=0.82, duck_amt=0.22)
-    _add(target_time, _target_chime(), gain=0.80, duck_amt=0.28)
+    if target_time is not None:
+        _add(target_time, _target_chime(), gain=0.80, duck_amt=0.28)
 
     mixed = audio * duck[:, None] * 0.86 + sfx
     mixed = np.tanh(mixed * 1.15) * 0.94
@@ -1407,7 +1541,9 @@ def _build_simulated_wyckoff_accumulation(
     """Build a hyper-realistic simulated Wyckoff Accumulation (Phases A-E) grounded in SecondBrain."""
     base = 60000.0 if "BTC" in symbol.upper() else (2600.0 if "XAU" in symbol.upper() else 3000.0)
     disp_sym = "BTC/USDT" if "BTC" in symbol.upper() else ("XAU/USD" if "XAU" in symbol.upper() else symbol.upper())
-    step_sec = 86400 if interval == "1d" else (14400 if interval == "4h" else 3600)
+    if interval not in _INTERVAL_SECONDS:
+        raise ValueError("Khung thời gian mô phỏng không hợp lệ.")
+    step_sec = _INTERVAL_SECONDS[interval]
     start_ts = int(datetime.datetime(2025, 1, 10, tzinfo=datetime.timezone.utc).timestamp())
 
     # Classic Wyckoff Accumulation waypoints (bar_idx, close_price, vol_mult, event_tag)
@@ -1434,7 +1570,7 @@ def _build_simulated_wyckoff_accumulation(
         (93, res * 1.005, 0.52, "LPS"),   # Last Point of Support (retest Resistance -> Support = ENTRY!)
         (103, base * 1.11, 1.75, ""),     # Phase E: Markup wave 1
         (108, base * 1.08, 0.75, ""),     # Micro pullback
-        (120, base * 1.24, 2.1, ""),      # Markup rally smashing TARGET!
+        (120, base * 1.24, 2.1, ""),
     ]
     ks = _generate_realistic_ohlcv_from_waypoints(waypoints, start_ts=start_ts, step_sec=step_sec, volatility=0.011, seed=2026)
 
@@ -1450,10 +1586,11 @@ def _build_simulated_wyckoff_accumulation(
     t1_s = datetime.datetime.fromtimestamp(ks[-1][0], tz=datetime.timezone.utc).strftime("%d/%m/%Y")
     meta = {
         "symbol": f"{disp_sym} (MÔ PHỎNG)",
-        "exchange": "SECONDBRAIN • WYCKOFF",
+        "exchange": "MÔ PHỎNG • WYCKOFF",
+        "simulated": True,
         "interval": interval,
-        "date_label": f"MÔ PHỎNG WYCKOFF • {t0_s} – {t1_s}",
-        "pattern_name": "WYCKOFF TÍCH LŨY (PHA A–E)",
+        "date_label": f"{t0_s} – {t1_s}",
+        "pattern_name": "MÔ PHỎNG • WYCKOFF TÍCH LŨY (PHA A–E)",
         "pole_start": (0, ks[0][2]),
         "pole_top": (sc_idx, ks[sc_idx][3]),
         "flag_swings": [
@@ -1476,16 +1613,17 @@ def _build_simulated_wyckoff_accumulation(
             (sos_idx, ks[sos_idx][2], "SOS", "above"),
             (lps_idx, ks[lps_idx][3], "LPS", "below"),
         ],
-        "breakout_idx": lps_idx,
+        "breakout_idx": next((i for i in range(sp_idx + 1, lps_idx)
+                              if ks[i - 1][4] <= res_price < ks[i][4]), -1),
+        "entry_idx": lps_idx,
         "entry_price": entry_price,
         "stop_price": stop_price,
         "target_price": target_price,
-        "target_hit_idx": len(ks) - 4,
         "pole_pct": ((res_price - sup_price) / sup_price) * 100.0,
         "rr_ratio": rr,
         "candle_count": len(ks),
     }
-    return ks, meta
+    return _verify_events(ks, meta)
 
 
 def render_chart_replay(
@@ -1506,26 +1644,26 @@ def render_chart_replay(
     height: int = 1920,
     fps: int = 30,
 ) -> Path:
+    custom_bullets = bullets is not None
     if pattern.lower() in ("wyckoff", "wyckoff_accumulation"):
         window, meta = _build_simulated_wyckoff_accumulation(symbol=symbol, interval="1d" if interval == "auto" else interval)
-        if not title:
-            title = "CẤU TRÚC WYCKOFF • VÙNG TÍCH LŨY (PHA A–E)"
+        title = "MÔ PHỎNG • " + (title or "WYCKOFF TÍCH LŨY (PHA A–E)")
         if bullets is None:
             bullets = [
                 "Pha A–B: Bán tháo (SC) + Hồi tự động (AR) tạo biên Hỗ trợ/Kháng cự; ST khối lượng nhỏ dần cho thấy cung cạn.",
                 "Pha C (Spring): Giá quét thủng nhẹ hỗ trợ bẫy phe bán cuối cùng rồi rút chân quay lại vùng gom.",
-                "Pha D (SOS → LPS): Nến thân rộng + volume lớn phá kháng cự, lùi lại kiểm tra (LPS) là điểm vào lệnh tối ưu.",
-                "Pha E: Đẩy giá rời vùng tích lũy. Nguồn: SecondBrain (Wyckoff 1922; Bogomazov & Fraser).",
+                "Pha D (SOS → LPS): Giá vượt kháng cự rồi lùi lại kiểm tra. LPS là điểm vào minh họa.",
+                "Pha E: Giá rời vùng tích lũy. Đây là dữ liệu mô phỏng, không phải lịch sử giao dịch.",
             ]
     else:
         window, meta = _select_best_timeframe_setup(symbol=symbol, interval=interval, start_date=start_date, end_date=end_date, anchors=anchors)
         if not title:
-            title = f"{meta['symbol']} ({meta['interval'].upper()}) • CỜ TĂNG +{meta['pole_pct']:.1f}%"
+            title = meta.get("pattern_name") or f"{meta['symbol']} ({meta['interval'].upper()}) • CỜ TĂNG +{meta['pole_pct']:.1f}%"
         if bullets is None:
             bullets = [
                 f"Biểu đồ thật {meta['symbol']} khung {meta['interval'].upper()} ({meta['date_label']}): cán cờ +{meta['pole_pct']:.1f}%.",
-                "Giá tích lũy hẹp trong kênh song song, khối lượng giảm rõ rệt.",
-                f"Phá vỡ cạnh trên tại {meta['entry_price']:,.1f} → mục tiêu {meta['target_price']:,.1f} (R:R ≈ {meta['rr_ratio']:.1f}:1).",
+                "Phá cờ được xác nhận khi nến đóng trên biên kháng cự.",
+                f"Điểm vào minh họa {meta['entry_price']:,.1f} → mục tiêu {meta['target_price']:,.1f} (R:R ≈ {meta['rr_ratio']:.1f}:1).",
                 "Nội dung minh họa kiến thức, không phải khuyến nghị đầu tư.",
             ]
 
@@ -1533,8 +1671,9 @@ def render_chart_replay(
     is_light = theme == "tradingview_light"
     line_dark = (35, 30, 25) if is_light else (240, 244, 248)
 
+    counts, times = _replay_timeline(meta, len(window), fps)
     with tempfile.TemporaryDirectory(prefix="tv_snaps_") as td:
-        snaps, coords = _render_tradingview_snapshots(window, meta, theme, Path(td), cw=CW, ch=CH)
+        snaps, coords = _render_tradingview_snapshots(window, meta, theme, Path(td), cw=CW, ch=CH, counts=counts)
 
     pole_p0, pole_p1 = coords["pole_start"], coords["pole_top"]
     swings_xy = coords["flag_swings"]
@@ -1545,8 +1684,8 @@ def render_chart_replay(
     entry_xy, stop_xy, target_xy = coords["entry_xy"], coords["stop_xy"], coords["target_xy"]
 
     duration = 30.0
-    drop_t = 21.0
-    target_t = 25.8
+    drop_t = times["breakout_idx"]
+    target_t = times["target_hit_idx"]
     total_frames = int(duration * fps)
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     raw_mp4 = out_mp4.parent / "_tv_lwc_raw.mp4"
@@ -1561,16 +1700,15 @@ def render_chart_replay(
     draw_pole = bool(meta.get("draw_pole", True))
     swings_start = 2.8 if draw_pole else 0.6
     swings_dur = 4.6 if draw_pole else 6.8
+    swing_times = _swing_timeline(meta["flag_swings"], counts, fps, swings_start, swings_dur)
     if enable_sfx:
         _mix_point_sfx(
             wav_path,
-            swing_count=len(swings_xy),
+            swing_times=swing_times,
             pole_end=2.8 if draw_pole else -1.0,
-            swings_start=swings_start,
-            swings_dur=swings_dur,
             channel_t=7.4,
-            neckline_t=8.4,
-            entry_t=11.0,
+            neckline_t=times["neckline_breakout_idx"],
+            entry_t=times["entry_idx"],
             box_t=12.4,
             card_in_t=15.2,
             card_out_t=20.2,
@@ -1580,12 +1718,11 @@ def render_chart_replay(
         )
     writer = cv2.VideoWriter(str(raw_mp4), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
 
-    bi, n_bars = meta["breakout_idx"], len(window)
     max_card_w, max_card_h = 1012, 1260
     full_card_w = max_card_w
     full_card_h = int(round(full_card_w * CH / CW))
     # Persistent smoothed camera state starting cleanly at the first active stroke point
-    init_pt = pole_p0 if draw_pole else swings_xy[0]
+    init_pt = pole_p0 if draw_pole or not swings_xy else swings_xy[0]
     sm_cam_x = max(560.0, min(CW - 560.0, float(init_pt[0])))
     sm_cam_y = max(520.0, min(CH - 520.0, float(init_pt[1])))
     sm_src_w = 1120.0
@@ -1594,11 +1731,7 @@ def render_chart_replay(
 
     for f_idx in range(total_frames):
         t = f_idx / fps
-        if t < drop_t:
-            vis_count = bi
-        else:
-            rp = _ease_in_out((t - drop_t) / 4.9)
-            vis_count = min(n_bars, bi + int(rp * (n_bars - bi)))
+        vis_count = counts[f_idx]
         base_chart = snaps[vis_count].copy()
         chart = base_chart.copy()
         cursor_pos: tuple[int, int] | None = None
@@ -1618,11 +1751,8 @@ def render_chart_replay(
                 cursor_pos = (cx, cy)
 
         # Phase 2: Zig-zag swings (per-segment smoothstep easing for slow, readable connections!)
-        if t >= swings_start:
-            total_s = max(1, len(swings_xy) - 1)
-            seg_dur = swings_dur / total_s
-            for si in range(total_s):
-                seg_t0 = swings_start + si * seg_dur
+        if len(swings_xy) >= 2 and t >= swings_start:
+            for si, (seg_t0, seg_dur) in enumerate(swing_times):
                 if t >= seg_t0:
                     raw_p = min(1.0, (t - seg_t0) / seg_dur)
                     seg_p = _ease_in_out(raw_p)
@@ -1671,7 +1801,7 @@ def render_chart_replay(
             n_ev = len(event_labels_xy)
             ev_prog = _ease_in_out((t - ev_start) / ev_span) * n_ev
             for ei, ((ex, ey), lbl, pos) in enumerate(event_labels_xy):
-                if ev_prog >= ei:
+                if ev_prog >= ei and meta["event_labels"][ei][0] < vis_count:
                     is_spring = "SPRING" in lbl.upper() or "HEAD" in lbl.upper()
                     is_sos = "SOS" in lbl.upper() or "RETEST" in lbl.upper()
                     bg = (35, 110, 235) if is_spring else ((20, 150, 90) if is_sos else (50, 62, 82))
@@ -1686,8 +1816,8 @@ def render_chart_replay(
                     cv2.putText(chart, lbl, (px0 + 10, py1 - 6), cv2.FONT_HERSHEY_DUPLEX, 0.56, (255, 255, 255), 1, cv2.LINE_AA)
 
         # Phase 4 (11.0s–14.4s): Entry + TradingView Long Position Tool (clean subtle fill, slender borders)
-        if t >= 11.0:
-            ep = _ease_out_back((t - 11.0) / 0.75)
+        if t >= times["entry_idx"]:
+            ep = _ease_out_back((t - times["entry_idx"]) / 0.75)
             cv2.circle(chart, entry_xy, int(13 * min(1.12, ep)), (45, 28, 175), -1, cv2.LINE_AA)
             cv2.circle(chart, entry_xy, int(17 * min(1.12, ep)), (255, 255, 255), 2, cv2.LINE_AA)
             bx0, by0 = entry_xy[0] + 24, entry_xy[1] - 20
@@ -1695,7 +1825,7 @@ def render_chart_replay(
             cv2.rectangle(chart, (bx0, by0), (bx1, by1), (45, 28, 175), -1)
             if ep > 0.6:
                 cv2.putText(chart, "ENTRY LONG", (bx0 + 14, by0 + 28), cv2.FONT_HERSHEY_DUPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
-            _draw_particles(chart, entry_xy[0], entry_xy[1], t - 11.0, seed=77)
+            _draw_particles(chart, entry_xy[0], entry_xy[1], t - times["entry_idx"], seed=77)
 
         if t >= 12.4:
             zp = _ease_in_out((t - 12.4) / 1.8)
@@ -1726,7 +1856,7 @@ def render_chart_replay(
             _draw_dashed_line(chart, (entry_xy[0] - 40, target_xy[1]), (box_r, target_xy[1]), (85, 235, 140) if not is_light else (75, 160, 25), thickness=2, progress=1.0)
             cv2.putText(chart, f"TARGET {meta['target_price']:,.0f}", (entry_xy[0] + 16, target_xy[1] - 12), cv2.FONT_HERSHEY_DUPLEX, 0.80, (120, 255, 175) if not is_light else (60, 145, 20), 2, cv2.LINE_AA)
 
-        if t >= target_t:
+        if target_t is not None and t >= target_t:
             _draw_particles(chart, target_xy[0], target_xy[1], t - target_t, seed=99)
             _draw_particles(chart, target_xy[0] - 70, target_xy[1] + 15, t - (target_t + 0.15), seed=101)
         if cursor_pos:
@@ -1764,9 +1894,7 @@ def render_chart_replay(
             lerp_a = 0.12
         else:
             zoom_in_p = _ease_in_out(min(1.0, (t - drop_t) / 1.8))
-            chase_p = _ease_in_out(min(1.0, (t - drop_t) / 4.9))
-            live_x = entry_xy[0] + (target_xy[0] - entry_xy[0]) * (0.22 + 0.75 * chase_p)
-            live_y = entry_xy[1] + (target_xy[1] - entry_xy[1]) * (0.18 + 0.78 * chase_p)
+            live_x, live_y = coords["closes"][vis_count - 1]
             tgt_cam_x = CW * 0.5 + (live_x - CW * 0.5) * zoom_in_p
             tgt_cam_y = CH * 0.5 + (live_y - CH * 0.5) * zoom_in_p
             tgt_card_h = full_card_h + (max_card_h - full_card_h) * zoom_in_p
@@ -1802,8 +1930,8 @@ def render_chart_replay(
         ])
         crop = cv2.warpPerspective(chart, cv2.getPerspectiveTransform(src, dst), (card_w, card_h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
         # Brief cinematic RGB chromatic pop when candles smash into Target!
-        if target_t - 0.1 <= t <= target_t + 0.8:
-            pop = math.sin(((t - (target_t - 0.1)) / 0.9) * math.pi)
+        if target_t is not None and target_t <= t <= target_t + 0.9:
+            pop = math.sin(((t - target_t) / 0.9) * math.pi)
             shift = max(2, int(round(7 * pop)))
             b, g, r = cv2.split(crop)
             r_s = np.roll(r, shift, axis=1)
@@ -1825,19 +1953,28 @@ def render_chart_replay(
 
         # Top crisp title bar
         draw.rounded_rectangle((38, 84, width - 38, 192), radius=24, fill=(15, 23, 42, 245), outline=(37, 99, 235, 255), width=3)
-        draw.text((70, 102), f"TRADINGVIEW CHART THẬT • {meta['date_label']}", fill=(56, 189, 248, 255), font=_font(20, True))
+        draw.text((70, 102), f"{meta['exchange']} • {meta['date_label']}", fill=(56, 189, 248, 255), font=_font(20, True))
         draw.text((70, 134), title, fill=(255, 255, 255, 255), font=_font(32, True))
 
-        if t < 11.0:
+        if times["neckline_breakout_idx"] is not None and times["neckline_breakout_idx"] <= t < 11:
+            mood, react_txt, react_col = "alert", "Nến đóng trên đường cổ", (245, 158, 11, 255)
+        elif t < 11.0:
             mood, react_txt, react_col = "thinking", f"Dò cấu trúc nến {meta['symbol']}...", (14, 165, 233, 255)
         elif t < 15.2:
-            mood, react_txt, react_col = "alert", f"Entry {meta['entry_price']:,.0f} | R:R {meta['rr_ratio']:.1f}:1", (236, 72, 153, 255)
-        elif t < drop_t:
+            mood, react_txt, react_col = "alert", f"Giá vào dự kiến {meta['entry_price']:,.0f} | R:R {meta['rr_ratio']:.1f}:1", (236, 72, 153, 255)
+        elif t < 21:
             mood, react_txt, react_col = "explain", "Phân tích mô hình • TungDiLac", (124, 58, 237, 255)
-        elif t < target_t:
-            mood, react_txt, react_col = "alert", "Bar Replay: Phá vỡ thật!", (245, 158, 11, 255)
-        else:
+        elif target_t is not None and t >= target_t:
             mood, react_txt, react_col = "celebrate", f"CHẠM TARGET {meta['target_price']:,.0f}!", (22, 163, 74, 255)
+        elif times["stop_hit_idx"] is not None and t >= times["stop_hit_idx"]:
+            mood, react_txt, react_col = "alert", "ĐÃ CHẠM DỪNG LỖ", (220, 70, 70, 255)
+        elif vis_count == len(window):
+            mood, react_txt, react_col = "explain", "CHƯA ĐẠT TARGET", (245, 158, 11, 255)
+        elif t < drop_t:
+            mood, react_txt, react_col = "alert", "Đã vào lệnh • Chưa phá cờ", (245, 158, 11, 255)
+        else:
+            label = "Mô phỏng • Vượt kháng cự" if meta["simulated"] else "Nến đóng trên biên cờ"
+            mood, react_txt, react_col = "alert", label, (245, 158, 11, 255)
 
         pil_frame.alpha_composite(_draw_trader_character(mood, size=200, bounce=(t * 1.3) % 1.0), (42, height - 355))
         draw.rounded_rectangle((256, height - 295, width - 42, height - 210), radius=24, fill=(15, 23, 42, 242), outline=react_col, width=4)
@@ -1854,8 +1991,9 @@ def render_chart_replay(
                 card_title,
                 f"TungDiLac • {meta['symbol']} {meta['interval'].upper()}",
                 bullets,
-                sections=meta.get("card_sections") or None,
+                sections=None if custom_bullets else meta.get("card_sections") or None,
                 dual_ihs_flag=neck_xy is not None,
+                simulated=meta["simulated"],
             )
             if t < 15.75:
                 ep_c = _ease_out_back((t - 15.2) / 0.55)
@@ -1898,7 +2036,8 @@ def dump_real_pivots(
     for i in range(radius, n - radius):
         hi_w = max(ks[k][2] for k in range(i - radius, i + radius + 1))
         lo_w = min(ks[k][3] for k in range(i - radius, i + radius + 1))
-        dt = datetime.datetime.fromtimestamp(ks[i][0], datetime.timezone.utc).strftime("%Y-%m-%d")
+        fmt = "%Y-%m-%d" if interval in ("1d", "auto") else "%Y-%m-%dT%H:%MZ"
+        dt = datetime.datetime.fromtimestamp(ks[i][0], datetime.timezone.utc).strftime(fmt)
         if ks[i][2] >= hi_w:
             pivots.append((dt, "HIGH", ks[i][2], ks[i][3], ks[i][4]))
         if ks[i][3] <= lo_w:
@@ -1926,9 +2065,9 @@ def render_preview_png(
     CW, CH = 1960, 1380
     is_light = theme == "tradingview_light"
     with tempfile.TemporaryDirectory(prefix="tv_prev_") as td:
-        snaps, coords = _render_tradingview_snapshots(window, meta, theme, Path(td), cw=CW, ch=CH, preview_only=True)
+        snaps, coords = _render_tradingview_snapshots(window, meta, theme, Path(td), cw=CW, ch=CH)
 
-    chart = snaps[meta["breakout_idx"]].copy()
+    chart = snaps[len(window)].copy()
     swings_xy = coords["flag_swings"]
     res_p0, res_p1 = coords["res_line"]
     sup_p0, sup_p1 = coords["sup_line"]
@@ -1984,11 +2123,28 @@ def main() -> int:
     parser.add_argument("--theme", choices=["tradingview_light", "dark_neon"], default="tradingview_light")
     parser.add_argument("--title", default="", help="Optional custom title")
     parser.add_argument("--knowledge", default="", help="Optional /tmp/cs_knowledge.json from read_secondbrain.py")
+    parser.add_argument("--block", type=str.upper, help="Một khối đã duyệt cho thẻ kiến thức")
     parser.add_argument("--music", default="mortals_funk", help="Hot music preset (vn_tai_sinh, vn_cat_doi, mortals_funk, memory_reboot, metamorphosis, cyberpunk, dangerous_phonk), local MP3/WAV path, URL (TikTok/SoundCloud), or 'synth'")
     parser.add_argument("--music-drop-sec", type=float, default=0.0, help="Optional manual bass-drop timestamp in seconds (0 = auto-detect & sync to 21.0s breakout)")
     parser.add_argument("--no-sfx", action="store_true", help="Disable point-synced sound effects (pivot pops, Entry ping, Breakout boom, Target chime)")
     parser.add_argument("--fps", type=int, default=30)
     args = parser.parse_args()
+
+    if args.pattern != "flag" and (args.anchors_json or args.dump_pivots or args.start_date or args.end_date):
+        parser.error("Không dùng mốc nến thật với biểu đồ mô phỏng.")
+    if bool(args.knowledge) != bool(args.block):
+        parser.error("Cần dùng --knowledge và --block cùng nhau.")
+    bullets = None
+    if args.knowledge:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        from knowledge import load_source
+        args.format, args.preview_draft, args.allow_expired = "short", False, False
+        args.web_url = "https://cxtungai.github.io/SecondBrain/"
+        source, _ = load_source(args)
+        context = source["source_context"]
+        bullets = [context["title"], context["claim"]]
+        if sum(map(len, bullets)) > 400:
+            parser.error("Tiêu đề và ý chính quá dài cho thẻ kiến thức.")
 
     if args.dump_pivots:
         dump_real_pivots(symbol=args.symbol, interval=args.interval, start_date=args.start_date, end_date=args.end_date)
@@ -2017,14 +2173,6 @@ def main() -> int:
     if not args.out:
         parser.error("--out is required when not using --preview-png or --dump-pivots alone")
 
-    bullets = None
-    if args.knowledge:
-        raw = json.loads(Path(args.knowledge).expanduser().resolve().read_text(encoding="utf-8"))
-        kb = raw["notes"][0] if isinstance(raw.get("notes"), list) and raw["notes"] else raw
-        blocks = kb.get("atomic_blocks") or []
-        if blocks:
-            bullets = [f"{b.get('id', '')}: {b.get('claim', '')}" for b in blocks[:4]]
-
     out_path = render_chart_replay(
         Path(args.out).expanduser().resolve(),
         symbol=args.symbol,
@@ -2041,7 +2189,7 @@ def main() -> int:
         enable_sfx=not args.no_sfx,
         fps=args.fps,
     )
-    print(f"OK rendered genuine TradingView chart_replay ({args.symbol} {args.interval}, {args.theme}) -> {out_path}")
+    print(f"OK chart_replay ({args.pattern}, {args.symbol} {args.interval}, {args.theme}) -> {out_path}")
     return 0
 
 

@@ -31,7 +31,7 @@ bash install_ubuntu.sh
 ## Quy trình chống kẻ lệch Trendline trong `chart-replay`
 
 ```bash
-# Bước 1: In bảng ngày/giá đỉnh-đáy OHLCV thật để khóa điểm vẽ chuẩn 100%
+# Bước 1: In bảng ngày/giá đỉnh-đáy OHLCV để đối chiếu điểm vẽ
 .venv/bin/python skills/chart-replay/scripts/chart_replay.py \
   --symbol BTCUSDT --interval 1d --start-date 25/01/2024 --end-date 21/11/2024 \
   --dump-pivots
@@ -42,7 +42,7 @@ bash install_ubuntu.sh
   --anchors-json skills/chart-replay/examples/btc_2024_ihs_flag_anchors.json \
   --theme dark_neon --preview-png output/preview_btc.png
 
-# Bước 3: Sau khi duyệt ảnh preview chuẩn 100%, render video 9:16 hoàn chỉnh (30s • 0đ API)
+# Bước 3: Sau khi duyệt ảnh preview, render video 9:16 hoàn chỉnh (30s • 0đ API)
 .venv/bin/python skills/chart-replay/scripts/chart_replay.py \
   --symbol BTCUSDT --interval 1d --start-date 25/01/2024 --end-date 21/11/2024 \
   --anchors-json skills/chart-replay/examples/btc_2024_ihs_flag_anchors.json \

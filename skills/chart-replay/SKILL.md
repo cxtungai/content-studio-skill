@@ -20,6 +20,11 @@ python3 skills/chart-replay/scripts/chart_replay.py \
 ```
 Đối chiếu bảng đỉnh/đáy OHLCV thật với ảnh mẫu để chốt chính xác ngày và giá vào file `anchors.json` (xem mẫu `examples/btc_2024_ihs_flag_anchors.json`).
 
+- Dùng ngày UTC cho nến ngày, `YYYY-MM-DDTHH:MMZ` cho nến trong ngày. Chọn `open/high/low/close` hoặc giá khớp một trong bốn mức (sai số 0,01%). Binance hỗ trợ tối đa 1.000 nến mỗi lần; không tự rút ngắn khoảng.
+- Đường cổ và biên cờ là hai tín hiệu riêng: cần nến đóng vượt từ dưới lên, không cắt thân nến trước khi phá. Tự dò cờ không xác nhận vai đầu vai. Không có hai đỉnh đáng tin cậy thì không thêm đường cổ.
+- Ví dụ BTC: `neckline_breakout_date` 18/09, `entry_date` 14/10, `breakout_date` 18/10/2024. Entry là giá đóng cửa minh họa, không phải khuyến nghị. Chỉ xét mục tiêu từ nến kế tiếp; nếu chạm dừng lỗ trước hoặc cùng nến thì không báo thắng.
+- Nếu dùng tri thức, đọc lại đúng ghi chú bằng `social-writer`, thêm `--knowledge /tmp/cs_knowledge.json --block K02` (thay K02 bằng khối phân tích nến phù hợp). Thẻ dùng tiêu đề và ý chính đã chọn thay cho `card_sections`. Không dùng nháp hoặc nguồn hết hạn.
+
 ### Bước 2: Xuất ảnh tĩnh kiểm tra đường kẻ trong ~2 giây (`--preview-png`)
 ```bash
 python3 skills/chart-replay/scripts/chart_replay.py \
@@ -27,7 +32,7 @@ python3 skills/chart-replay/scripts/chart_replay.py \
   --anchors-json skills/chart-replay/examples/btc_2024_ihs_flag_anchors.json \
   --theme dark_neon --preview-png /tmp/preview_trendlines.png
 ```
-Mở xem ảnh `/tmp/preview_trendlines.png` để kiểm tra `Flag Resistance`, `Flag Support`, `NECKLINE (H&S)`, `Entry / SL / Target` đã khớp chính xác đỉnh/đáy chưa. Nếu lệch → chỉnh `anchors.json` rồi chạy lại `--preview-png` (mất 2 giây) đến khi chuẩn 100%.
+Đối chiếu ảnh `/tmp/preview_trendlines.png` với các điểm đã chọn. Nếu lệch, chỉnh `anchors.json` rồi chạy lại `--preview-png`. Dừng để người dùng duyệt ảnh trước khi xuất video; kiểm tra số liệu không thay thế việc xác nhận mô hình.
 
 ### Bước 3: Xuất video 9:16 hoàn chỉnh (`30s` • Full HD)
 ```bash

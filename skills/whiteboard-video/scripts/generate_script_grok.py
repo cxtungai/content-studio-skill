@@ -6,9 +6,29 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from knowledge import add_source_args, load_source, require_text, signed_caption
+
+
+def validate_script(data, aspect, count):
+    require_text(data, "style", "aspect", "voice", "rate")
+    if data["style"] != "whiteboard_hand" or data["aspect"] != aspect:
+        raise ValueError("Sai kiểu video hoặc tỷ lệ khung hình.")
+    if not isinstance(data.get("episodes"), list) or len(data["episodes"]) != 1:
+        raise ValueError("Cần đúng một tập.")
+    ep = data["episodes"][0]
+    require_text(ep, "title_vi", "caption_vi")
+    if ep.get("episode_num") != 1 or not isinstance(ep.get("segments"), list) or len(ep["segments"]) != count:
+        raise ValueError("Sai tập hoặc số phân cảnh.")
+    for scene in ep["segments"]:
+        require_text(scene, "badge", "headline", "text", "visual_prompt")
+        points = scene.get("svg_points")
+        if not isinstance(points, list) or not points or not all(isinstance(p, str) and p.strip() for p in points):
+            raise ValueError("Thiếu ý chính trong phân cảnh.")
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate video script JSON from SecondBrain knowledge via Grok API.")
@@ -18,22 +38,14 @@ def main() -> int:
     parser.add_argument("--scenes", type=int, default=0, help="Target scene count (default: 7 for short, 24 for long)")
     parser.add_argument("--model", default="grok-4.20-0309-non-reasoning", help="Grok chat model")
     parser.add_argument("--web-url", default="https://cxtungai.github.io/SecondBrain/", help="SecondBrain website CTA URL")
+    add_source_args(parser)
     args = parser.parse_args()
+    provenance, body_content = load_source(args)
+    url = provenance["web_url"]
 
     api_key = os.getenv("XAI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("Thiếu biến môi trường XAI_API_KEY.")
-
-    raw_kb = json.loads(Path(args.knowledge).expanduser().resolve().read_text(encoding="utf-8"))
-    kb_data = raw_kb["notes"][0] if isinstance(raw_kb.get("notes"), list) and raw_kb["notes"] else raw_kb
-    if kb_data.get("is_expired"):
-        print(f"WARNING: Tri thức trending đã quá hạn valid_until ({kb_data.get('valid_until')}). Hãy cân nhắc cập nhật trước khi dựng.")
-
-    blocks_text = "\n\n".join(
-        f"### {b.get('id', '')}: {b.get('claim', '')}\n{b.get('content', '')}"
-        for b in (kb_data.get("atomic_blocks") or [])
-    )
-    body_content = blocks_text or kb_data.get("body_markdown") or kb_data.get("body") or ""
 
     aspect = "16:9" if args.format == "long" else "9:16"
     target_scenes = args.scenes or (24 if args.format == "long" else 7)
@@ -45,11 +57,11 @@ YÊU CẦU:
 - Định dạng: {"Video ngang YouTube 16:9 toàn chủ đề" if args.format == "long" else "Video dọc 9:16 ngắn ~60 giây"}
 - Số phân cảnh: đúng {target_scenes} phân cảnh.
 - QUY TẮC MẬT ĐỘ ẢNH (BẮT BUỘC): Mỗi phân cảnh dài 8–12 giây (~22–30 từ tiếng Việt), trình bày ĐÚNG 1 ý duy nhất = 1 sơ đồ/hình vẽ minh họa khớp 1-1 với câu đọc.
-- PHỄU VIDEO → WEB: Video tóm gọn khung cốt lõi & góc nhìn sắc bén; cảnh cuối có CTA dẫn người xem đọc bản chi tiết đầy đủ tại {args.web_url} và ghi rõ lưu ý nội dung chia sẻ tri thức, không phải khuyến nghị đầu tư (nếu là chủ đề tài chính).
+- {f'Cảnh cuối dẫn đến {url}.' if url else 'Nháp nội bộ, không chèn link.'} Chủ đề tài chính phải ghi rõ không phải khuyến nghị đầu tư.
 
 Trả về DUY NHẤT JSON hợp lệ theo cấu trúc:
 {{
-  "source_slug": "{kb_data.get('slug', '')}",
+  "source_slug": "{provenance['source_slug']}",
   "style": "whiteboard_hand",
   "aspect": "{aspect}",
   "voice": "vi-VN-NamMinhNeural",
@@ -58,7 +70,7 @@ Trả về DUY NHẤT JSON hợp lệ theo cấu trúc:
     {{
       "episode_num": 1,
       "title_vi": "Tiêu đề hấp dẫn, trung thực",
-      "caption": "Caption đầy đủ kèm link {args.web_url} và hashtag",
+      "caption_vi": "Caption kèm {url} và #TungDiLac",
       "segments": [
         {{
           "badge": "NHÃN NGẮN VIẾT HOA",
@@ -73,10 +85,7 @@ Trả về DUY NHẤT JSON hợp lệ theo cấu trúc:
 }}
 
 TRI THỨC SECONDBRAIN:
-Tiêu đề: {kb_data.get('title')}
-Tóm tắt: {kb_data.get('core_summary') or kb_data.get('summary')}
-Nội dung:
-{body_content[:12000]}
+{body_content}
 """
 
     body = json.dumps(
@@ -101,6 +110,12 @@ Nội dung:
         raw = json.loads(resp.read().decode())
 
     script_data = json.loads(raw["choices"][0]["message"]["content"])
+    validate_script(script_data, aspect, target_scenes)
+    if script_data.get("source_slug") != provenance["source_slug"]:
+        raise ValueError("Kịch bản không khớp ghi chú đã chọn.")
+    episode = script_data["episodes"][0]
+    episode["caption_vi"] = signed_caption(episode["caption_vi"], provenance)
+    script_data.update(provenance)
     out_path = Path(args.out).expanduser().resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(script_data, ensure_ascii=False, indent=2), encoding="utf-8")

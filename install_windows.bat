@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-setlocal EnableDelayedExpansion
+setlocal DisableDelayedExpansion
 
 echo ============================================================
 echo   CONTENT STUDIO SKILL - CAI DAT TU DONG CHO WINDOWS
@@ -37,13 +37,25 @@ if not exist ".venv" (
 
 echo [2/4] Dang cai thu vien Python ^(requirements.txt^)...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
-".venv\Scripts\pip.exe" install -r requirements.txt
+".venv\Scripts\pip.exe" install -r requirements.txt || exit /b 1
 
 echo [3/4] Dang tai trinh duyet Chromium cho TradingView Chart Replay...
-".venv\Scripts\playwright.exe" install chromium
+".venv\Scripts\playwright.exe" install chromium || exit /b 1
 
 echo [4/4] Dang kiem tra lai he thong...
-".venv\Scripts\python.exe" -c "import cv2, PIL, numpy, playwright; print('[OK] Moi thu vien Python da san sang!')"
+".venv\Scripts\python.exe" -c "import cv2, PIL, numpy, playwright, yaml; print('[OK] Moi thu vien Python da san sang!')" || exit /b 1
+for %%A in (.claude .agents) do (
+    if not exist "%USERPROFILE%\%%A\skills" mkdir "%USERPROFILE%\%%A\skills" || exit /b 1
+    for %%S in (social-writer whiteboard-video chart-replay social-publisher) do (
+        if not exist "%USERPROFILE%\%%A\skills\%%S" (
+            mklink /J "%USERPROFILE%\%%A\skills\%%S" "%CD%\skills\%%S" || exit /b 1
+        )
+        ".venv\Scripts\python.exe" -c "import os,sys; sys.exit(not os.path.samefile(sys.argv[1],sys.argv[2]))" "%USERPROFILE%\%%A\skills\%%S" "%CD%\skills\%%S" || (
+            echo [LOI] %%A\skills\%%S da ton tai va tro sang thu muc khac. Khong ghi de.
+            exit /b 1
+        )
+    )
+)
 
 echo.
 echo ============================================================

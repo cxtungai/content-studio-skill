@@ -389,6 +389,8 @@ async def render_episode(
 
 async def _amain(args: argparse.Namespace) -> int:
     data = json.loads(Path(args.script).read_text(encoding="utf-8"))
+    if data.get("preview_only"):
+        raise ValueError("Kịch bản chỉ để xem thử. Cần duyệt và tạo lại trước khi dựng video.")
     voice = args.voice or data.get("voice") or "vi-VN-NamMinhNeural"
     rate = args.rate or data.get("rate") or "+18%"
     style = args.style or data.get("style") or "dark_whiteboard"

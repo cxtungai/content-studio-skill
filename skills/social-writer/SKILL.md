@@ -19,19 +19,24 @@ Skill chuyên đọc tri thức đã duyệt (`verified`) từ kho `SecondBrain`
 ```bash
 python3 skills/social-writer/scripts/read_secondbrain.py \
   --secondbrain "${SECONDBRAIN_DIR:-../SecondBrain}" \
-  --topic "<tên-chủ-đề-hoặc-slug>" \
+  --query price-action \
   --out /tmp/cs_knowledge.json
 ```
 
 - Mặc định chỉ đọc ghi chú `status: verified` (tuyệt đối không xuất bản tri thức nháp `draft`).
-- Nếu chỉ viết về 1 khối kiến thức (`K01`, `K02`...), giữ đúng 1 phần tử tương ứng trong `atomic_blocks` trước khi truyền vào bước 2.
+- Chọn đúng slug hoặc tiêu đề. Nếu không có kết quả thì dừng, không lấy bài nhắc tới chủ đề khác. Đọc lại kho trước mỗi lần tạo.
+- Chỉ khi được yêu cầu xem nháp: `--include-draft` ở bước đọc và `--preview-draft` ở bước tạo. Bài trending hết hạn cần `--allow-expired` để xem thử. Không đăng bản xem thử.
 
 ## Bước 2: Sinh bài viết đa kênh (Grok `XAI_API_KEY`)
 
 ```bash
 python3 skills/social-writer/scripts/generate_social_posts.py \
   --knowledge /tmp/cs_knowledge.json \
-  --out-dir ./output/social
+  --format long --out-dir ./output/social/long
+
+python3 skills/social-writer/scripts/generate_social_posts.py \
+  --knowledge /tmp/cs_knowledge.json \
+  --format short --block K02 --out-dir ./output/social/K02
 ```
 
 - Luôn giữ chữ ký thương hiệu **`TungDiLac`** (`— TungDiLac` hoặc `#TungDiLac`) ở cuối mọi bài viết và caption.
