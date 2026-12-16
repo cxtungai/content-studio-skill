@@ -43,7 +43,7 @@ def main() -> int:
             parser.error("Bản xem thử không được phép đăng.")
 
     default_platforms = "tiktok,youtube,instagram,facebook" if args.type == "video" else "facebook,x,threads,linkedin"
-    if args.type != "video" and posts_data:
+    if args.type != "video" and args.from_json:
         default_platforms = ",".join(k for k in default_platforms.split(",") if posts_data.get(k))
     platforms = [p.strip().lower() for p in (args.platforms or default_platforms).split(",") if p.strip()]
     if not platforms:
@@ -52,7 +52,12 @@ def main() -> int:
     if args.type == "video":
         title = args.title or posts_data.get("short_video_title") or posts_data.get("facebook") or ""
     else:
-        title = args.title or posts_data.get(platforms[0]) or ""
+        if args.from_json and not args.title.strip():
+            missing = [p for p in platforms if p not in ("facebook", "x", "threads", "linkedin")
+                       or not isinstance(posts_data.get(p), str) or not posts_data[p].strip()]
+            if missing:
+                parser.error("Thiếu bản nháp cho: " + ", ".join(missing))
+        title = args.title.strip() or posts_data.get(platforms[0]) or ""
     caption = args.caption or posts_data.get("short_video_caption") or ""
 
     if args.type == "video" and not Path(args.video).expanduser().is_file():

@@ -134,6 +134,16 @@ Example
                 publisher.main()
             self.assertIn("không được phép đăng", err.getvalue())
 
+    def test_mixed_platforms_require_matching_drafts(self):
+        self.data.write_text(json.dumps({"x": "X post"}), encoding="utf-8")
+        for kind in ("text", "photo"):
+            for platforms in ("x,facebook", "facebook,x"):
+                argv = ["publish", "--type", kind, "--platforms", platforms, "--from-json", str(self.data)]
+                with patch.object(sys, "argv", argv), patch("sys.stderr", new_callable=io.StringIO) as err:
+                    with self.assertRaises(SystemExit):
+                        publisher.main()
+                    self.assertIn("Thiếu bản nháp cho: facebook", err.getvalue())
+
     def test_publish_dry_run(self):
         with patch.object(sys, "argv", ["publish", "--type", "text", "--title", "Demo"]), \
                 patch("sys.stdout", new_callable=io.StringIO) as out, patch("sys.stderr", io.StringIO()):
